@@ -309,6 +309,15 @@ func (h *Handler) InternalHandler() http.Handler {
 				fail(w, d.Invalid)
 				return
 			}
+			switch r.Header.Get("X-Yijie-Web-Billable") {
+			case "":
+			case "0", "1":
+				value := r.Header.Get("X-Yijie-Web-Billable") == "1"
+				facts.ProviderBillable = &value
+			default:
+				fail(w, d.Invalid)
+				return
+			}
 			q = msg.Finish
 			facts.Transport = string(msg.Facts.Transport)
 			facts.Outcome = string(msg.Facts.Outcome)

@@ -56,9 +56,10 @@ type Grant struct {
 func (Grant) String() string { return "[web delegation redacted]" }
 
 type SearchFacts struct {
-	Transport string
-	Outcome   string
-	ErrorCode Code
+	ProviderBillable *bool
+	Transport        string
+	Outcome          string
+	ErrorCode        Code
 }
 type Operation struct {
 	Tool              string

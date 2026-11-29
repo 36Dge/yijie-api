@@ -294,7 +294,7 @@ func (r *Repository) Finish(ctx context.Context, receipt d.Receipt, state, dispa
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE web_operations SET state=$5,dispatch=$6,transport_fact=COALESCE(NULLIF($8,''),transport_fact),search_outcome=COALESCE(NULLIF($9,''),search_outcome),search_error=NULLIF($10,''),updated_at=now() WHERE id=$1 AND claim_id=$2 AND executor_instance=$3 AND parameter_digest=$4 AND state='dispatch_committed' AND deadline=$7`, o.ID, o.ClaimID, o.Executor, o.Digest, state, dispatch, o.Deadline, o.Facts.Transport, o.Facts.Outcome, string(o.Facts.ErrorCode))
+	tag, err := tx.Exec(ctx, `UPDATE web_operations SET state=$5,dispatch=$6,transport_fact=COALESCE(NULLIF($8,''),transport_fact),search_outcome=COALESCE(NULLIF($9,''),search_outcome),search_error=NULLIF($10,''),provider_billable=$11,updated_at=now() WHERE id=$1 AND claim_id=$2 AND executor_instance=$3 AND parameter_digest=$4 AND state='dispatch_committed' AND deadline=$7`, o.ID, o.ClaimID, o.Executor, o.Digest, state, dispatch, o.Deadline, o.Facts.Transport, o.Facts.Outcome, string(o.Facts.ErrorCode), o.Facts.ProviderBillable)
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ import (
 //go:embed sql/*.sql
 var files embed.FS
 
-const LatestVersion int64 = 9
+const LatestVersion int64 = 12
 
 func Run(ctx context.Context, dsn, command string) error {
 	db, err := sql.Open("pgx", dsn)

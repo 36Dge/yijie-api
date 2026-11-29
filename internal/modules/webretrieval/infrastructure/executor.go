@@ -14,8 +14,9 @@ import (
 )
 
 type Executor struct {
-	Client *http.Client
-	Origin string
+	Client       *http.Client
+	Origin       string
+	ObserveUsage bool
 }
 
 func (e *Executor) Execute(ctx context.Context, o d.Operation, q d.Request) ([]byte, error) {
@@ -36,7 +37,7 @@ func (e *Executor) Execute(ctx context.Context, o d.Operation, q d.Request) ([]b
 		return nil, d.Unavailable
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if q.SearchScope != uuid.Nil {
+	if q.SearchScope != uuid.Nil || e.ObserveUsage {
 		req.Header.Set("X-Yijie-Search-Receipt", "2")
 	}
 	response, err := e.Client.Do(req)
