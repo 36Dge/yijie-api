@@ -46,10 +46,26 @@ func WithClock(clock func() time.Time) Option {
 	}
 }
 
+const PersonalSMSAssurance = "urn:yijie:assurance:sms"
+
+// NewPersonalVerifier restricts only the opt-in account service to its SMS client.
+func NewPersonalVerifier(issuer, client string, keys KeySetProvider) (*Verifier, error) {
+	if strings.TrimSpace(client) == "" {
+		return nil, ErrInvalidConfiguration
+	}
+	verifier, err := NewVerifier(issuer, keys)
+	if err != nil {
+		return nil, err
+	}
+	verifier.smsClient = client
+	return verifier, nil
+}
+
 type Verifier struct {
-	issuer string
-	keys   KeySetProvider
-	clock  func() time.Time
+	smsClient string
+	issuer    string
+	keys      KeySetProvider
+	clock     func() time.Time
 }
 
 func NewVerifier(issuer string, keys KeySetProvider, options ...Option) (*Verifier, error) {
@@ -112,6 +128,12 @@ func (verifier *Verifier) Verify(ctx context.Context, encoded string) (Identity,
 	if !issuerOK || !subjectOK || !audienceOK || issuer != verifier.issuer || strings.TrimSpace(subject) == "" ||
 		len(audiences) != 1 || audiences[0] != AccessTokenAudience {
 		return Identity{}, ErrUnauthorized
+	}
+	if verifier.smsClient != "" {
+		var client, assurance string
+		if token.Get("azp", &client) != nil || token.Get("acr", &assurance) != nil || client != verifier.smsClient || assurance != PersonalSMSAssurance {
+			return Identity{}, ErrUnauthorized
+		}
 	}
 	return Identity{Issuer: issuer, Subject: subject}, nil
 }

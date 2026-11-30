@@ -29,6 +29,11 @@ type Ledger struct {
 	scope uuid.UUID
 }
 
+// ForExistingAccount does not provision an account or grant Demo credit.
+func ForExistingAccount(db *pgxpool.Pool, scope uuid.UUID) *Ledger {
+	return &Ledger{db: db, scope: scope}
+}
+
 func New(ctx context.Context, db *pgxpool.Pool, scope uuid.UUID) (*Ledger, error) {
 	if scope == uuid.Nil {
 		return nil, errors.New("missing local credit scope")

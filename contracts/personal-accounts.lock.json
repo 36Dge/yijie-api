@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0",
+  "repository": "yijie-contracts",
+  "commit": "71beb21a50b850803e9f7bb72e18ec9a54bc1727",
+  "files": {
+    "openapi/public/personal-accounts.yaml": "f3bbc8fd72624955e36e7adc27194824d25197a183a45ad314eb6f7048b35d11",
+    "internal/contracts/personalaccounts/types.gen.go": "96d35c9413567f7fe4e00d6dc9c98fd6561f5cc75355e06ca3ecd85963cfce0d",
+    "openapi/internal/personal-execution.yaml": "8390ec6d16cd34ce5e0021244ac64b5f59dc71adc5b74ba0eaa17350a25c08e5",
+    "openapi/turn-credits/turn-credits.yaml": "2c205c47061a8eae4b9de4d266ea90c6cead01375fec696407624a58f13c9146",
+    "internal/contracts/personalexecution/types.gen.go": "e2ee954e71da3889cf5731e1c7c4b63cb51ac36b29b37b90aed09369d276963d",
+    "openapi/internal/personal-sms.yaml": "677d502ad2912d6a4fb3e5fcf924f489a29f69669c186b1c80d82ec515248116",
+    "internal/contracts/personalsms/types.gen.go": "16b8a2c66d636ae688b191b888614f2fe2d92306d01472c172b35ecdbd32b02b"
+  }
+}

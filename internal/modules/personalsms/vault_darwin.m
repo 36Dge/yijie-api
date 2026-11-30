@@ -1,0 +1,124 @@
+#import <AppKit/AppKit.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <Security/Security.h>
+#include <stdlib.h>
+#include <string.h>
+
+static NSMutableDictionary *entry(NSString *account) {
+    return [NSMutableDictionary dictionaryWithDictionary:@{
+        (__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService:@"ai.yijie.feat178.sms-operator",
+        (__bridge id)kSecAttrAccount:account
+    }];
+}
+// This dedicated executable uses the ordinary macOS login keychain, as the
+// image provider does. Only an attended operator command may request access.
+static BOOL attended = NO;
+int yj178_interaction(int allow) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    OSStatus status = SecKeychainSetUserInteractionAllowed(allow != 0);
+#pragma clang diagnostic pop
+    if (status == errSecSuccess) attended = allow != 0;
+    return status;
+}
+static OSStatus readEntry(NSString *account, CFTypeRef *value) {
+    LAContext *context = [[[LAContext alloc] init] autorelease];
+    context.interactionNotAllowed = !attended;
+    NSMutableDictionary *query = entry(account);
+    query[(id)kSecUseAuthenticationContext] = context;
+    query[(id)kSecReturnData] = @YES;
+    query[(id)kSecMatchLimit] = (id)kSecMatchLimitOne;
+    return SecItemCopyMatching((CFDictionaryRef)query, value);
+}
+static int copyBytes(NSData *data, unsigned char **out, size_t *length) {
+    if (!data || data.length == 0 || data.length > 16384) return errSecParam;
+    *out = malloc(data.length);
+    if (!*out) return errSecAllocate;
+    memcpy(*out,data.bytes,data.length); *length=data.length; return 0;
+}
+void yj178_release(void *p, size_t n) { if (p) { memset_s(p,n,0,n); free(p); } }
+int yj178_probe(void) { @autoreleasepool {
+    NSMutableDictionary *key=entry([@"probe-" stringByAppendingString:NSUUID.UUID.UUIDString]);
+    NSMutableDictionary *item=[NSMutableDictionary dictionaryWithDictionary:key];
+    NSData *nonce=[NSUUID.UUID.UUIDString dataUsingEncoding:NSUTF8StringEncoding];
+    item[(__bridge id)kSecValueData]=nonce;
+    OSStatus status=SecItemAdd((__bridge CFDictionaryRef)item,NULL);
+    if (status!=errSecSuccess) return status;
+    CFTypeRef found=NULL;
+    status=readEntry(key[(id)kSecAttrAccount],&found);
+    BOOL equal=found && [nonce isEqual:(__bridge NSData *)found]; if(found) CFRelease(found);
+    OSStatus deleted=SecItemDelete((__bridge CFDictionaryRef)key);
+    return status!=0 ? status : deleted!=0 ? deleted : equal ? 0 : errSecDecode;
+} }
+int yj178_read(unsigned char **out,size_t *n) { @autoreleasepool {
+    CFTypeRef result=NULL;
+    OSStatus status=readEntry(@"configuration-v1",&result);
+    if(status!=errSecSuccess)return status;
+    int code=result && CFGetTypeID(result)==CFDataGetTypeID()
+        ? copyBytes((__bridge NSData *)result,out,n) : errSecDecode;
+    if(result)CFRelease(result);
+    return code;
+} }
+int yj178_save(void *p,size_t n) { @autoreleasepool {
+    NSMutableDictionary *key=entry(@"configuration-v1");
+    NSData *data=[NSData dataWithBytes:p length:n];
+    NSDictionary *update=@{(__bridge id)kSecValueData:data};
+    OSStatus status=SecItemUpdate((__bridge CFDictionaryRef)key,(__bridge CFDictionaryRef)update);
+    if(status!=errSecItemNotFound)return status;
+    key[(__bridge id)kSecValueData]=data;
+    return SecItemAdd((__bridge CFDictionaryRef)key,NULL);
+} }
+int yj178_form(unsigned char **out,size_t *n) { @autoreleasepool {
+    if (![NSThread isMainThread]) return errSecParam;
+    NSApplication *app=[NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyAccessory]; [app activateIgnoringOtherApps:YES];
+    NSAlert *alert=[[[NSAlert alloc] init] autorelease]; alert.messageText=@"配置易界本地短信验证";
+    alert.informativeText=@"凭据保存在此 Mac 登录钥匙串的易界短信专属条目中，以后启动时自动读取。保存配置不发短信。实际发码仅限下列两个授权号码。";
+    [alert addButtonWithTitle:@"保存到钥匙串"];[alert addButtonWithTitle:@"取消"];
+    NSArray *keys=@[@"ID",@"Secret",@"Scheme",@"Sign",@"Template",@"A",@"B",@"Limit"];
+    NSArray *labels=@[@"AccessKey ID",@"AccessKey Secret",@"短信方案（选填）",@"阿里云短信签名",@"验证码模板 CODE",@"A 的 +86 手机号",@"B 的 +86 手机号",@"本轮短信条数上限"];
+    NSView *form=[[[NSView alloc] initWithFrame:NSMakeRect(0,0,450,272)] autorelease];
+    NSMutableArray *fields=[NSMutableArray array];
+    for(NSUInteger i=0;i<keys.count;i++){
+        CGFloat y=240-32*i; NSTextField *label=[NSTextField labelWithString:labels[i]];
+        label.frame=NSMakeRect(0,y,146,24);[form addSubview:label];
+        BOOL mask=i==0||i==1||i==5||i==6;
+        NSTextField *field=mask ? [[[NSSecureTextField alloc] initWithFrame:NSMakeRect(150,y,298,25)] autorelease] : [[[NSTextField alloc] initWithFrame:NSMakeRect(150,y,298,25)] autorelease];
+        field.accessibilityLabel=labels[i];
+        if(i==2)field.placeholderString=@"留空使用阿里云默认方案";
+        if(i==3)field.placeholderString=@"号码认证控制台中的短信签名名称";
+        if(i==4)field.placeholderString=@"与短信签名匹配的验证码模板";
+        if(i==7)field.placeholderString=@"1–100，请填写本轮允许的总条数";
+        [form addSubview:field];[fields addObject:field];
+        if(i>0)[fields[i-1] setNextKeyView:field];
+    }
+    alert.accessoryView=form;alert.window.initialFirstResponder=fields.firstObject;
+    while([alert runModal]==NSAlertFirstButtonReturn) {
+        NSMutableDictionary *values=[NSMutableDictionary dictionary];BOOL valid=YES;
+        for(NSUInteger i=0;i<keys.count;i++){
+            NSString *value=[[(NSTextField *)fields[i] stringValue] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if(i!=2 && value.length==0)valid=NO;
+            values[keys[i]]=value;
+        }
+        NSString *limit=values[@"Limit"];NSScanner *scanner=[NSScanner scannerWithString:limit];NSInteger count=0;
+        if(![scanner scanInteger:&count]||!scanner.isAtEnd||count<1||count>100) valid=NO;
+        if(!valid){alert.informativeText=@"除短信方案外都需要填写。短信条数上限须为 1 到 100 之间的整数。";continue;}
+        NSMutableSet *recipients=[NSMutableSet set];
+        for(NSString *key in @[@"A",@"B"]) {
+            NSString *phone=[values[key] stringByReplacingOccurrencesOfString:@" " withString:@""];
+            phone=[phone stringByReplacingOccurrencesOfString:@"-" withString:@""];
+            if([phone hasPrefix:@"+86"])phone=[phone substringFromIndex:3];
+            if([phone rangeOfString:@"^1[0-9]{10}$" options:NSRegularExpressionSearch].location==NSNotFound)valid=NO;
+            [recipients addObject:phone];
+        }
+        if(!valid||recipients.count!=2){alert.informativeText=@"请输入两个不同的大陆手机号，每个号码为 11 位，可带 +86。";continue;}
+        if([values[@"Scheme"] length]>20){alert.informativeText=@"短信方案名称最长 20 个字符，也可留空使用默认方案。";continue;}
+        values[@"Limit"]=@(count);
+        NSData *body=[NSJSONSerialization dataWithJSONObject:values options:0 error:NULL];
+        for(NSTextField *field in fields)field.stringValue=@"";
+        return copyBytes(body,out,n);
+    }
+    for(NSTextField *field in fields)field.stringValue=@"";
+    return 1;
+} }

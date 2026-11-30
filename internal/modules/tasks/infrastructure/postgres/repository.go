@@ -182,7 +182,29 @@ func (r *Repository) CreateSecure(ctx context.Context, command domain.CreateSecu
 		return domain.Task{}, domain.ErrIdempotencyConflict
 	}
 
-	err = tx.QueryRow(ctx, `
+	task, err = InsertCreatorPrivateTask(ctx, tx, command)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE task_create_idempotency
+		SET task_id = $4
+		WHERE tenant_id = $1 AND created_by_user_id = $2 AND idempotency_key = $3
+	`, command.TenantID, command.UserID, command.IdempotencyKey, task.ID); err != nil {
+		return domain.Task{}, fmt.Errorf("bind secure task idempotency result: %w", err)
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return domain.Task{}, fmt.Errorf("commit secure create task transaction: %w", err)
+	}
+	return task, nil
+}
+
+// InsertCreatorPrivateTask writes the v2 metadata and audit inside its caller's
+// transaction. Callers own permission checks and idempotent admission.
+func InsertCreatorPrivateTask(ctx context.Context, tx pgx.Tx, command domain.CreateSecureTask) (domain.Task, error) {
+	var task domain.Task
+	err := tx.QueryRow(ctx, `
 		INSERT INTO tasks (tenant_id, created_by_user_id, task_type, title, input)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, tenant_id, created_by_user_id, task_type, title, status,
@@ -203,19 +225,8 @@ func (r *Repository) CreateSecure(ctx context.Context, command domain.CreateSecu
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("insert secure task: %w", err)
 	}
-	if _, err = tx.Exec(ctx, `
-		UPDATE task_create_idempotency
-		SET task_id = $4
-		WHERE tenant_id = $1 AND created_by_user_id = $2 AND idempotency_key = $3
-	`, command.TenantID, command.UserID, command.IdempotencyKey, task.ID); err != nil {
-		return domain.Task{}, fmt.Errorf("bind secure task idempotency result: %w", err)
-	}
-
 	if err = insertSecureTaskAudit(ctx, tx, command, task.ID, httpStatusCreated); err != nil {
 		return domain.Task{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return domain.Task{}, fmt.Errorf("commit secure create task transaction: %w", err)
 	}
 	return task, nil
 }
