@@ -2,20 +2,23 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/36Dge/yijie-api/internal/modules/personal"
 	sms "github.com/36Dge/yijie-api/internal/modules/personalsms"
 	pl "github.com/36Dge/yijie-api/internal/platform/personallocal"
+	"io"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 )
 
 func init() { runtime.LockOSThread() }
 func run() error {
 	if len(os.Args) != 2 {
-		return errors.New("expected probe, setup, configure, authorize, status or serve")
+		return errors.New("expected probe, setup, configure, authorize, status, diagnose, audit-recent-sends or serve")
 	}
 	attended := os.Args[1] == "setup" || os.Args[1] == "configure" || os.Args[1] == "authorize"
 	if err := sms.SetKeychainInteraction(attended); err != nil {
@@ -61,6 +64,40 @@ func run() error {
 			return e
 		}
 		return sms.CheckProtectedIdentity(ctx, db)
+	case "diagnose":
+		c, e := sms.Load()
+		if e != nil {
+			return e
+		}
+		return sms.Diagnose(c, os.Stdout)
+	case "check-signs":
+		// Only public signature names from the operator's PNVS console enter stdin.
+		c, e := sms.Load()
+		if e != nil {
+			return e
+		}
+		var approved []string
+		if e = json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&approved); e != nil || len(approved) == 0 {
+			return errors.New("expected the approved PNVS signature list")
+		}
+		fmt.Printf("SMS_SIGN_CHECK approved=%t\n", slices.Contains(approved, c.Sign))
+		return nil
+	case "audit-recent-sends":
+		c, e := sms.Load()
+		if e != nil {
+			return e
+		}
+		env, e := pl.Load()
+		if e != nil {
+			return e
+		}
+		ctx := context.Background()
+		db, e := personal.DedicatedPool(ctx, env.DSN)
+		if e != nil {
+			return e
+		}
+		defer db.Close()
+		return sms.AuditRecentSends(ctx, c, db, os.Stdout)
 	case "status", "authorize":
 		_, e := sms.Load()
 		return e

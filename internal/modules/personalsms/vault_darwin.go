@@ -9,13 +9,16 @@ int yj178_interaction(int allow);
 int yj178_read(unsigned char **out, size_t *n);
 int yj178_save(void *p, size_t n);
 int yj178_probe(void);
-int yj178_form(unsigned char **out, size_t *n);
+int yj178_form(const char *routing, unsigned char **out, size_t *n);
 void yj178_release(void *p, size_t n);
 */
 import "C"
 import (
+	"encoding/json"
 	"fmt"
 	"unsafe"
+
+	"github.com/google/uuid"
 )
 
 func SetKeychainInteraction(attended bool) error {
@@ -55,10 +58,20 @@ func keychainSave(value []byte) error {
 	}
 	return keychainStatus(C.yj178_save(unsafe.Pointer(&value[0]), C.size_t(len(value))))
 }
-func showForm() ([]byte, error) {
+func showForm(previous Config) ([]byte, error) {
+	var defaults *C.char
+	if previous.Campaign != uuid.Nil {
+		// The native form receives only editable routing metadata.
+		values, err := json.Marshal(map[string]any{"Scheme": previous.Scheme, "Sign": previous.Sign, "Template": previous.Template, "Limit": previous.Limit})
+		if err != nil {
+			return nil, err
+		}
+		defaults = C.CString(string(values))
+		defer C.free(unsafe.Pointer(defaults))
+	}
 	var p *C.uchar
 	var n C.size_t
-	status := C.yj178_form(&p, &n)
+	status := C.yj178_form(defaults, &p, &n)
 	if status == 1 {
 		return nil, ErrCancelled
 	}

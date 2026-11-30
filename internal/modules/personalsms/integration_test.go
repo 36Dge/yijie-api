@@ -16,6 +16,16 @@ import (
 
 type localProvider struct{ sends, checks int }
 
+type sendDecisionProvider struct {
+	localProvider
+	decision error
+}
+
+func (p *sendDecisionProvider) Send(string, string) error {
+	p.sends++
+	return p.decision
+}
+
 func (p *localProvider) Send(string, string) error { p.sends++; return nil }
 func (p *localProvider) Verify(_, _, code string) (bool, error) {
 	p.checks++
@@ -57,5 +67,51 @@ func TestChallengeLifecycle(t *testing.T) {
 	var n int
 	if e = s.DB.QueryRow(ctx, "SELECT count(*) FROM personal_sms_challenges WHERE phone_box IS NOT NULL").Scan(&n); e != nil || n != 0 {
 		t.Fatal("expired phone material retained")
+	}
+}
+
+func TestSendBusinessDecisionAndReplay(t *testing.T) {
+	ctx := context.Background()
+	db := personaltest.Pool(t)
+	for _, tc := range []struct {
+		reason, phase string
+		verdict       error
+	}{
+		{"sms_template", "rejected", ErrProvider},
+		{"frequency_limit", "rejected", ErrRate},
+		{"provider_response", "unknown", ErrUnknown},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			key := make([]byte, 32)
+			if _, err := rand.Read(key); err != nil {
+				t.Fatal(err)
+			}
+			config := Config{IndexKey: key, Campaign: uuid.New(), Limit: 1}
+			const phone = "+8610000000000" // isolated, never sent over the network
+			config.Allowed = []string{hex.EncodeToString(config.key(phone))}
+			provider := &sendDecisionProvider{decision: &providerFailure{reason: tc.reason}}
+			s := Service{DB: db, Config: config, Provider: provider}
+			in := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), AttemptExpiresAt: time.Now().Add(time.Minute), Phone: phone}
+			challenge, err := s.Send(ctx, in)
+			if !errors.Is(err, tc.verdict) {
+				t.Fatalf("send decision: %v", err)
+			}
+			replay, err := s.Send(ctx, in)
+			if !errors.Is(err, tc.verdict) || replay.ChallengeId != challenge.ChallengeId || provider.sends != 1 {
+				t.Fatal("replay changed the decision or dispatched again")
+			}
+			var phase, issue string
+			var erased bool
+			var used int
+			if err := db.QueryRow(ctx, `SELECT phase,send_issue,phone_box IS NULL FROM personal_sms_challenges WHERE id=$1`, challenge.ChallengeId).Scan(&phase, &issue, &erased); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow(ctx, "SELECT used FROM personal_sms_budgets WHERE campaign=$1", config.Campaign).Scan(&used); err != nil {
+				t.Fatal(err)
+			}
+			if phase != tc.phase || issue != tc.reason || !erased || used != 1 {
+				t.Fatal("incorrect final state, retained phone, or changed budget")
+			}
+		})
 	}
 }

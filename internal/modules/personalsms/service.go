@@ -60,7 +60,8 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 		var previousAttempt uuid.UUID
 		var previousKey []byte
 		var phase string
-		e := tx.QueryRow(ctx, "SELECT id,attempt_id,phone_key,phase,expires_at,resend_at FROM personal_sms_challenges WHERE intent_id=$1", in.SendIntentId).Scan(&out.ChallengeId, &previousAttempt, &previousKey, &phase, &out.ExpiresAt, &out.ResendAt)
+		var issue *string
+		e := tx.QueryRow(ctx, "SELECT id,attempt_id,phone_key,phase,send_issue,expires_at,resend_at FROM personal_sms_challenges WHERE intent_id=$1", in.SendIntentId).Scan(&out.ChallengeId, &previousAttempt, &previousKey, &phase, &issue, &out.ExpiresAt, &out.ResendAt)
 		if e == nil {
 			if previousAttempt != in.AttemptId || !bytes.Equal(previousKey, key) || active == nil || *active != out.ChallengeId {
 				return ErrExpired
@@ -70,6 +71,9 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 			}
 			if phase == "sending" || phase == "unknown" {
 				return ErrUnknown
+			}
+			if phase == "rejected" && issue != nil {
+				return (&providerFailure{reason: *issue}).sendResult()
 			}
 			return ErrExpired
 		}
@@ -111,16 +115,29 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 	}
 	e = s.Provider.Send(in.Phone, out.ChallengeId.String())
 	phase := "sent"
+	var issue *string
+	var requestID *uuid.UUID
+	var verdict error
 	if e != nil {
 		phase = "unknown"
+		verdict = ErrUnknown
+		var failure *providerFailure
+		if errors.As(e, &failure) {
+			issue = &failure.reason
+			requestID = failure.requestID
+			verdict = failure.sendResult()
+			if verdict != ErrUnknown {
+				phase = "rejected"
+			}
+		}
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	tag, err := s.DB.Exec(finish, "UPDATE personal_sms_challenges SET phase=$2,phone_box=CASE WHEN $2='sent' THEN phone_box END WHERE id=$1 AND phase='sending' AND expires_at>now()", out.ChallengeId, phase)
-	if err != nil || tag.RowsAffected() != 1 || e != nil {
+	tag, err := s.DB.Exec(finish, "UPDATE personal_sms_challenges SET phase=$2,send_issue=$3,send_request_id=$4,phone_box=CASE WHEN $2='sent' THEN phone_box END WHERE id=$1 AND phase='sending' AND expires_at>now()", out.ChallengeId, phase, issue, requestID)
+	if err != nil || tag.RowsAffected() != 1 {
 		return out, ErrUnknown
 	}
-	return out, nil
+	return out, verdict
 }
 
 func (s Service) Verify(ctx context.Context, id uuid.UUID, in wire.SmsProof) (subject uuid.UUID, err error) {

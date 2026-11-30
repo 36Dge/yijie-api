@@ -103,7 +103,7 @@ func Configure() error {
 	if e != nil && !errors.Is(e, ErrUnconfigured) {
 		return e
 	}
-	form, e := showForm()
+	form, e := showForm(previous)
 	if e != nil {
 		return e
 	}
@@ -112,11 +112,10 @@ func Configure() error {
 	if e = json.Unmarshal(form, &input); e != nil {
 		return errors.New("invalid configuration form")
 	}
-	a, b := normalizePhone(input.A), normalizePhone(input.B)
-	if !phonePattern.MatchString(a) || !phonePattern.MatchString(b) || a == b {
-		return errors.New("two distinct mainland phone numbers are required")
-	}
 	c := Config{ID: strings.TrimSpace(input.ID), Secret: strings.TrimSpace(input.Secret), Scheme: strings.TrimSpace(input.Scheme), Sign: strings.TrimSpace(input.Sign), Template: strings.TrimSpace(input.Template), Limit: input.Limit, Campaign: previous.Campaign, IndexKey: previous.IndexKey}
+	if c.ID == "" && c.Secret == "" {
+		c.ID, c.Secret = previous.ID, previous.Secret
+	}
 	if c.IndexKey == nil {
 		c.IndexKey = make([]byte, 32)
 		if _, e = rand.Read(c.IndexKey); e != nil {
@@ -124,7 +123,15 @@ func Configure() error {
 		}
 		c.Campaign = uuid.New()
 	}
-	c.Allowed = []string{hex.EncodeToString(c.key(a)), hex.EncodeToString(c.key(b))}
+	if input.A == "" && input.B == "" {
+		c.Allowed = previous.Allowed
+	} else {
+		a, b := normalizePhone(input.A), normalizePhone(input.B)
+		if !phonePattern.MatchString(a) || !phonePattern.MatchString(b) || a == b {
+			return errors.New("two distinct mainland phone numbers are required")
+		}
+		c.Allowed = []string{hex.EncodeToString(c.key(a)), hex.EncodeToString(c.key(b))}
+	}
 	if e = c.validate(); e != nil {
 		return e
 	}

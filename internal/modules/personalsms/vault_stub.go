@@ -6,4 +6,4 @@ func SetKeychainInteraction(bool) error { return ErrSecureStore }
 func Probe() error                      { return ErrSecureStore }
 func keychainRead() ([]byte, error)     { return nil, ErrSecureStore }
 func keychainSave([]byte) error         { return ErrSecureStore }
-func showForm() ([]byte, error)         { return nil, ErrSecureStore }
+func showForm(Config) ([]byte, error)   { return nil, ErrSecureStore }
