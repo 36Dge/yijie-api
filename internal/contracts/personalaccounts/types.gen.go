@@ -228,12 +228,6 @@ type Error struct {
 // ErrorCode defines model for Error.Code.
 type ErrorCode string
 
-// HistoricalTaskBinding defines model for HistoricalTaskBinding.
-type HistoricalTaskBinding struct {
-	ConversationRef openapi_types.UUID `json:"conversation_ref"`
-	TaskId          openapi_types.UUID `json:"task_id"`
-}
-
 // PersonalCreditPosting defines model for PersonalCreditPosting.
 type PersonalCreditPosting struct {
 	DeltaHundredths int64                     `json:"delta_hundredths"`
@@ -282,9 +276,6 @@ type SendIntent struct {
 	TaskId          *openapi_types.UUID `json:"task_id,omitempty"`
 }
 
-// ConversationRef defines model for ConversationRef.
-type ConversationRef = openapi_types.UUID
-
 // LedgerBook defines model for LedgerBook.
 type LedgerBook string
 
@@ -299,12 +290,6 @@ type PersonalTenant = openapi_types.UUID
 
 // PostingId defines model for PostingId.
 type PostingId = openapi_types.UUID
-
-// ThreadId defines model for ThreadId.
-type ThreadId = openapi_types.UUID
-
-// TurnId defines model for TurnId.
-type TurnId = openapi_types.UUID
 
 // AccessDenied defines model for AccessDenied.
 type AccessDenied = Error
@@ -323,18 +308,6 @@ type Unavailable = Error
 
 // userBearerContextKey is the context key for userBearer security scheme
 type userBearerContextKey string
-
-// ReadPersonalHistoryBindingParams defines parameters for ReadPersonalHistoryBinding.
-type ReadPersonalHistoryBindingParams struct {
-	// XYijieTenantID Requested personal tenant, checked against live membership.
-	XYijieTenantID PersonalTenant `json:"X-Yijie-Tenant-ID"`
-}
-
-// ReadPersonalHistoryTurnCreditsParams defines parameters for ReadPersonalHistoryTurnCredits.
-type ReadPersonalHistoryTurnCreditsParams struct {
-	// XYijieTenantID Requested personal tenant, checked against live membership.
-	XYijieTenantID PersonalTenant `json:"X-Yijie-Tenant-ID"`
-}
 
 // AdmitPersonalSendParams defines parameters for AdmitPersonalSend.
 type AdmitPersonalSendParams struct {
