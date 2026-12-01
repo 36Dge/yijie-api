@@ -74,7 +74,7 @@ func (s Store) Open(ctx context.Context, principal authn.Identity) (ws wire.Pers
 				return e
 			}
 		}
-		for _, perm := range authz.InitialPermissions() {
+		for _, perm := range authz.PersonalOwnerPermissions() {
 			if _, e = tx.Exec(ctx, "INSERT INTO role_permissions(tenant_id,role_id,permission_key) VALUES($1,$2,$3)", ws.TenantId, role, string(perm)); e != nil {
 				return e
 			}

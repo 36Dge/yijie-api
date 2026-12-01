@@ -25,6 +25,7 @@ type Service struct {
 	Config           Config
 	Provider         Provider
 	OpenRegistration bool
+	RehearsalBudget  *RehearsalBudget
 }
 
 func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChallenge, err error) {
@@ -86,6 +87,11 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 		}
 		if remaining <= 0 {
 			return ErrBudget
+		}
+		if s.RehearsalBudget != nil {
+			if e = s.RehearsalBudget.reserve(in.SendIntentId); e != nil {
+				return e
+			}
 		}
 		out = wire.SmsChallenge{ChallengeId: uuid.New(), ExpiresAt: in.AttemptExpiresAt, ResendAt: now}
 		if max := now.Add(5 * time.Minute); out.ExpiresAt.After(max) {

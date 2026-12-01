@@ -8,6 +8,7 @@ import (
 	"github.com/36Dge/yijie-api/internal/modules/personal"
 	sms "github.com/36Dge/yijie-api/internal/modules/personalsms"
 	pl "github.com/36Dge/yijie-api/internal/platform/personallocal"
+	"github.com/google/uuid"
 	"io"
 	"os"
 	"runtime"
@@ -24,6 +25,10 @@ func run() error {
 	if action == "renew-budget" {
 		if len(os.Args) != 3 || len(os.Args[2]) != len("2006-01") {
 			return errors.New("renew-budget requires the current UTC month")
+		}
+	} else if action == "serve-ledger-rehearsal" {
+		if len(os.Args) != 4 || (os.Args[3] != "0" && os.Args[3] != "1") {
+			return errors.New("rehearsal requires a run and an explicit dispatch allowance")
 		}
 	} else if len(os.Args) != 2 {
 		return errors.New("unexpected SMS operator arguments")
@@ -109,7 +114,7 @@ func run() error {
 	case "status", "authorize":
 		_, e := sms.Load()
 		return e
-	case "serve", "serve-open", "renew-budget":
+	case "serve", "serve-open", "serve-ledger-rehearsal", "renew-budget":
 		env, e := pl.Load()
 		if e != nil {
 			return errors.New("personal environment unavailable")
@@ -131,7 +136,7 @@ func run() error {
 		if action == "renew-budget" {
 			return sms.PrepareBudget(ctx, db, c, os.Args[2])
 		}
-		open := action == "serve-open"
+		open := action == "serve-open" || action == "serve-ledger-rehearsal"
 		if open {
 			if e = sms.PrepareBudget(ctx, db, c, ""); e != nil {
 				return e
@@ -144,6 +149,16 @@ func run() error {
 			return e
 		}
 		s := sms.Service{DB: db, Config: c, Provider: provider, OpenRegistration: open}
+		if action == "serve-ledger-rehearsal" {
+			run, err := uuid.Parse(os.Args[2])
+			if err != nil {
+				return err
+			}
+			s.RehearsalBudget, err = sms.NewRehearsalBudget(env.Home, run, os.Args[3] == "1")
+			if err != nil {
+				return err
+			}
+		}
 		if e = s.Cleanup(ctx); e != nil {
 			return errors.New("SMS state unavailable")
 		}

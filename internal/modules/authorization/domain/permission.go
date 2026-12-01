@@ -36,6 +36,15 @@ const (
 	WebRetrieve Permission = "web.retrieve"
 )
 
+// These keys come from the existing market connectors and skill management contracts.
+var accountMarketPermissions = [...]Permission{
+	"connector.read", "connector.manage", "connector.credentials.manage", "connector.use", "plugin.manage",
+}
+
+func PersonalOwnerPermissions() []Permission {
+	return append(InitialPermissions(), accountMarketPermissions[:]...)
+}
+
 var initialPermissions = [...]Permission{
 	KnowledgeRead,
 	PluginRead,
@@ -57,6 +66,11 @@ func InitialPermissions() []Permission {
 func DefaultProductPermissions() []Permission { return append(InitialPermissions(), WebRetrieve) }
 
 func (permission Permission) Known() bool {
+	for _, candidate := range accountMarketPermissions {
+		if permission == candidate {
+			return true
+		}
+	}
 	if permission == WebRetrieve {
 		return true
 	}
