@@ -63,7 +63,7 @@
     },
     {
       "path": "scripts/generation-plan.mjs",
-      "sha256": "b2caacd78048295a53f7c84f3f6ccc969eac2ab8466a9fcc11c07af9fa98045d"
+      "sha256": "0a6e6931b3bbb2fe5205dbd092b8b7c898d6e8cff83f47ac6c54dca0e13b1c59"
     },
     {
       "path": "pnpm-lock.yaml",
