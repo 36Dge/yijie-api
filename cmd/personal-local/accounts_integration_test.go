@@ -29,6 +29,7 @@ import (
 	"github.com/36Dge/yijie-api/internal/platform/authn"
 	"github.com/36Dge/yijie-api/internal/platform/personaltest"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jwt"
@@ -36,13 +37,13 @@ import (
 
 type testIssuerKeys struct{ keys jwk.Set }
 
-func componentHost(t *testing.T, store personal.Store, instance, send uuid.UUID) func(string, any, any, int) {
+func componentPeer(t *testing.T, store personal.Store, serviceURI string) (*http.Client, string) {
 	t.Helper()
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := url.Parse(personal.HostIdentityPrefix + instance.String())
+	identity, err := url.Parse(serviceURI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +68,12 @@ func componentHost(t *testing.T, store personal.Store, instance, send uuid.UUID)
 	transport.TLSClientConfig.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}
 	httpClient := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	t.Cleanup(httpClient.CloseIdleConnections)
+	return httpClient, srv.URL
+}
+
+func componentHost(t *testing.T, store personal.Store, instance, send uuid.UUID) func(string, any, any, int) {
+	t.Helper()
+	httpClient, base := componentPeer(t, store, personal.HostIdentityPrefix+instance.String())
 	return func(operation string, payload, out any, status int) {
 		t.Helper()
 		var body bytes.Buffer
@@ -75,7 +82,7 @@ func componentHost(t *testing.T, store personal.Store, instance, send uuid.UUID)
 				t.Fatal(err)
 			}
 		}
-		res, err := httpClient.Post(srv.URL+"/internal/v1/personal-sends/"+send.String()+"/"+operation, "application/json", &body)
+		res, err := httpClient.Post(base+"/internal/v1/personal-sends/"+send.String()+"/"+operation, "application/json", &body)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +102,10 @@ func (s testIssuerKeys) KeySet(context.Context, string) (jwk.Set, error) { retur
 
 // Both subjects are issued by this test's ephemeral issuer. No phone, SMS
 // provider, product issuer key or desktop authentication substitute is involved.
-func TestAccountHTTPIsolationAndLateSettlement(t *testing.T) {
+type accountRequest func(string, string, string, uuid.UUID, uuid.UUID, any, any, int)
+
+func componentAccounts(t *testing.T, db *pgxpool.Pool) (func() string, accountRequest) {
+	t.Helper()
 	ctx := context.Background()
 	const issuer = "https://accounts.component.invalid"
 	const client = "yijie-personal-desktop"
@@ -139,9 +149,8 @@ func TestAccountHTTPIsolationAndLateSettlement(t *testing.T) {
 		}
 		return string(b)
 	}
-	db := personaltest.Pool(t)
 	api := httptest.NewServer(accountRoutes(db, verifier))
-	defer api.Close()
+	t.Cleanup(api.Close)
 	request := func(account, method, path string, tenant, id uuid.UUID, payload, out any, want int) {
 		t.Helper()
 		var body bytes.Buffer
@@ -178,6 +187,12 @@ func TestAccountHTTPIsolationAndLateSettlement(t *testing.T) {
 			}
 		}
 	}
+	return token, request
+}
+
+func TestAccountHTTPIsolationAndLateSettlement(t *testing.T) {
+	db := personaltest.Pool(t)
+	token, request := componentAccounts(t, db)
 	a, b := token(), token()
 	var wa, wb, returning accounts.PersonalWorkspace
 	open := func(tok string, dst *accounts.PersonalWorkspace, status int) {

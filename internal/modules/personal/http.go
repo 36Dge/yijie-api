@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 )
 
 type Verifier interface {
@@ -105,6 +107,67 @@ func (a API) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /v1/me/conversation-sends", a.scoped(a.admit))
 	m.HandleFunc("GET /v1/me/conversation-sends/{send_id}", a.scoped(a.send))
 	m.HandleFunc("GET /v1/me/credits", a.scoped(a.credits))
+	m.HandleFunc("GET /v1/me/credits/postings", a.scoped(a.postings))
+	m.HandleFunc("GET /v1/me/credits/postings/{posting_id}/lines", a.scoped(a.postingLines))
+}
+
+func creditPageParams(r *http.Request, allowBook bool) (book, cursor string, limit int, err error) {
+	book, limit = "account", 50
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", "", 0, ErrInvalid
+	}
+	for name, values := range query {
+		if len(values) != 1 || values[0] == "" {
+			return "", "", 0, ErrInvalid
+		}
+		switch name {
+		case "book":
+			if !allowBook || (values[0] != "account" && values[0] != "imported") {
+				return "", "", 0, ErrInvalid
+			}
+			book = values[0]
+		case "cursor":
+			if len(values[0]) > 512 {
+				return "", "", 0, ErrInvalid
+			}
+			cursor = values[0]
+		case "limit":
+			limit, err = strconv.Atoi(values[0])
+			if err != nil || limit < 1 || limit > 100 {
+				return "", "", 0, ErrInvalid
+			}
+		default:
+			return "", "", 0, ErrInvalid
+		}
+	}
+	return
+}
+func (a API) postings(w http.ResponseWriter, r *http.Request, user, tenant uuid.UUID) error {
+	book, cursor, limit, e := creditPageParams(r, true)
+	if e != nil {
+		return e
+	}
+	page, e := a.Store.Postings(r.Context(), user, tenant, book, limit, cursor)
+	if e == nil {
+		respond(w, http.StatusOK, page)
+	}
+	return e
+}
+func (a API) postingLines(w http.ResponseWriter, r *http.Request, user, tenant uuid.UUID) error {
+	id, e := oneUUID([]string{r.PathValue("posting_id")})
+	if e != nil {
+		return e
+	}
+	_, cursor, limit, e := creditPageParams(r, false)
+	if e != nil {
+		return e
+	}
+	page, e := a.Store.PostingLines(r.Context(), user, tenant, id, limit, cursor)
+	if e == nil {
+		respond(w, http.StatusOK, page)
+	}
+	return e
 }
 func (a API) scoped(handler func(http.ResponseWriter, *http.Request, uuid.UUID, uuid.UUID) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

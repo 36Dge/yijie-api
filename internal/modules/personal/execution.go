@@ -136,6 +136,7 @@ func (s Store) PostEvent(ctx context.Context, id, host uuid.UUID, event credits.
 }
 func (s Store) PrivateHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /internal/v1/imported-credit-operations/{binding_id}/receipts/{receipt}", s.importedReceiptHandler)
 	handle := func(path string, op func(http.ResponseWriter, *http.Request, uuid.UUID, uuid.UUID) error) {
 		mux.HandleFunc("POST /internal/v1/personal-sends/{send_id}/"+path, func(w http.ResponseWriter, r *http.Request) {
 			host, e := hostInstance(r)

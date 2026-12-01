@@ -10,18 +10,23 @@ import (
 	identities "github.com/36Dge/yijie-api/internal/modules/identity/application"
 	idpg "github.com/36Dge/yijie-api/internal/modules/identity/infrastructure/postgres"
 	"github.com/36Dge/yijie-api/internal/modules/personal"
+	"github.com/36Dge/yijie-api/internal/modules/personal/rehearsal"
 	taskapp "github.com/36Dge/yijie-api/internal/modules/tasks/application"
 	taskpg "github.com/36Dge/yijie-api/internal/modules/tasks/infrastructure/postgres"
 	tenants "github.com/36Dge/yijie-api/internal/modules/tenancy/application"
 	tenantpg "github.com/36Dge/yijie-api/internal/modules/tenancy/infrastructure/postgres"
 	"github.com/36Dge/yijie-api/internal/platform/authn"
 	pl "github.com/36Dge/yijie-api/internal/platform/personallocal"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
 )
 
-func accountRoutes(pool *pgxpool.Pool, verifier *authn.Verifier) *http.ServeMux {
+func accountRoutes(pool *pgxpool.Pool, verifier personal.Verifier) *http.ServeMux {
 	users := identities.New(idpg.New(pool))
 	tenancy := tenants.New(tenantpg.New(pool))
 	permissions := authapp.New(authpg.New(pool))
@@ -35,15 +40,27 @@ func accountRoutes(pool *pgxpool.Pool, verifier *authn.Verifier) *http.ServeMux 
 	return mux
 }
 
-func run() error {
-	if len(os.Args) != 2 || (os.Args[1] != "migrate" && os.Args[1] != "serve") {
-		return errors.New("expected migrate or serve")
+func run() (returnErr error) {
+	if len(os.Args) < 2 {
+		return errors.New("account service action required")
+	}
+	mode := os.Args[1]
+	if mode == "serve-ledger-rehearsal" {
+		if len(os.Args) != 5 {
+			return errors.New("a run, previous receiver login and operator proof are required")
+		}
+	} else if len(os.Args) != 2 || (mode != "migrate" && mode != "serve" && mode != "rehearse-ledger") {
+		return errors.New("unknown account service action")
 	}
 	env, e := pl.Load()
 	if e != nil {
 		return e
 	}
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if os.Args[1] == "rehearse-ledger" {
+		return rehearseDailyLedger(ctx, env, os.Stdout)
+	}
 	if os.Args[1] == "migrate" {
 		return personal.Migrate(ctx, env.DSN)
 	}
@@ -70,7 +87,59 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	mux := accountRoutes(pool, verifier)
+	var access personal.Verifier = verifier
+	if mode == "serve-ledger-rehearsal" {
+		run, er := uuid.Parse(os.Args[2])
+		previous, ep := uuid.Parse(os.Args[3])
+		decision, ed := uuid.Parse(os.Args[4])
+		if er != nil || ep != nil || ed != nil || run == previous || run == uuid.Nil || previous == uuid.Nil || decision == uuid.Nil {
+			return personal.ErrInvalid
+		}
+		dir := filepath.Join(env.Home, "qualification", run.String())
+		if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
+			return personal.ErrDenied
+		}
+		receiver, err := verifiedReceiver(ctx, pool, env, previous, decision)
+		if err != nil {
+			return err
+		}
+		src, scope, err := dailyCreditSource(ctx)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		if err = verifyLedgerSource(ctx, src, scope); err != nil {
+			return err
+		}
+		access = receiverVerifier{verifier, receiver}
+		live := pool
+		scratch, err := rehearsal.Create(ctx, env.DSN)
+		if err != nil {
+			return err
+		}
+		pool = scratch.Pool
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := nativeLedgerTransition(runCtx, pool, src, scope, receiver, run, dir); err != nil && runCtx.Err() == nil {
+				_ = writeReceipt(dir, "ledger-error.json", map[string]any{"run": run, "reason": "reconciliation_required"})
+			}
+		}()
+		defer func() {
+			cancel()
+			<-done
+			closeErr := scratch.Close()
+			released, e := scratch.HasBeenReleased(context.Background(), live)
+			if closeErr == nil && e == nil && released {
+				e = writeReceipt(dir, "ledger-cleanup.json", map[string]any{"run": run, "schema_released": true})
+			} else if e == nil && !released {
+				e = errors.New("rehearsal cleanup pending")
+			}
+			returnErr = errors.Join(returnErr, closeErr, e)
+		}()
+	}
+	mux := accountRoutes(pool, access)
 	store := personal.Store{DB: pool}
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -88,7 +157,20 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	return pl.Serve(ctx, pl.Endpoint{Port: "19443", TLS: external, Handler: mux}, pl.Endpoint{Port: "19444", TLS: internal, Handler: store.PrivateHandler()})
+	var publicHandler http.Handler = mux
+	var privateHandler http.Handler = store.PrivateHandler()
+	if mode == "serve-ledger-rehearsal" {
+		publicHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && !(r.Method == http.MethodPost && r.URL.Path == "/v1/me/personal-workspace") {
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+		privateHandler = http.NotFoundHandler()
+	}
+	return pl.Serve(ctx, pl.Endpoint{Port: "19443", TLS: external, Handler: publicHandler}, pl.Endpoint{Port: "19444", TLS: internal, Handler: privateHandler})
 }
 func main() {
 	if e := run(); e != nil {
