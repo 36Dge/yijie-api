@@ -223,7 +223,7 @@ func realCutover(ctx context.Context, env pl.Environment, action, rawRun string)
 			}
 			select {
 			case <-ctx.Done():
-				return nil
+				return ctx.Err()
 			case <-time.After(200 * time.Millisecond):
 			}
 		}
