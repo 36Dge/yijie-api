@@ -34,6 +34,22 @@ func dailyCreditSource(ctx context.Context) (*pgxpool.Pool, uuid.UUID, error) {
 	siblings := filepath.Dir(api)
 	home := filepath.Join(siblings, "yijie-desktop", ".local", "demo-fast", "host-home")
 	queue := filepath.Join(home, "turn-credit-delivery.db")
+	if _, err := os.Lstat(queue); errors.Is(err, os.ErrNotExist) {
+		userHome, e := os.UserHomeDir()
+		if e != nil {
+			return nil, uuid.Nil, e
+		}
+		root := filepath.Join(userHome, "Library", "Application Support", "ai.yijie.feat178", "environment")
+		b, e := ownedcredential.ReadFile(filepath.Join(root, "active-account-cutover.json"), 2048)
+		if e != nil {
+			return nil, uuid.Nil, e
+		}
+		var marker struct{ Run uuid.UUID }
+		if json.Unmarshal(b, &marker) != nil || marker.Run == uuid.Nil {
+			return nil, uuid.Nil, errors.New("daily archive location unavailable")
+		}
+		queue = filepath.Join(filepath.Dir(home), ".account-archive", marker.Run.String(), "host-home", "turn-credit-delivery.db")
+	}
 	if exact, e := filepath.EvalSymlinks(queue); e != nil || exact != queue {
 		return nil, uuid.Nil, errors.New("daily credit source unavailable")
 	}

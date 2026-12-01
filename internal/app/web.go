@@ -63,7 +63,7 @@ func NewBuiltinWeb(c WebConfig, pool *pgxpool.Pool, identity, revocationIdentity
 	if err != nil {
 		return nil, nil, err
 	}
-	executor := &infrastructure.Executor{Origin: c.ExecutorOrigin, Client: webwire.ManagedClient(clientTLS), ObserveUsage: os.Getenv("YIJIE_ENV") == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast"}
+	executor := &infrastructure.Executor{Origin: c.ExecutorOrigin, Client: webwire.ManagedClient(clientTLS), ObserveUsage: os.Getenv("YIJIE_ENV") == "local" && (os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" || os.Getenv("YIJIE_LOGIN_PROFILE") == "phone_sms")}
 	h := &webhttp.Handler{Service: application.New(repository, executor), Identity: identity, RevokeIdentity: revocationIdentity}
 	server := &http.Server{Addr: c.InternalAddress, TLSConfig: serverTLS, Handler: h.InternalHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	return h, server, nil

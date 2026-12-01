@@ -169,24 +169,27 @@ func (a API) postingLines(w http.ResponseWriter, r *http.Request, user, tenant u
 	}
 	return e
 }
+func (a API) requestWorkspace(r *http.Request) (user, tenant uuid.UUID, err error) {
+	token, err := a.token(r)
+	if err != nil {
+		return
+	}
+	principal, err := a.Users.ResolvePrincipal(r.Context(), token.Issuer, token.Subject)
+	if err != nil {
+		return
+	}
+	tenant, err = oneUUID(r.Header.Values("X-Yijie-Tenant-ID"))
+	return principal.UserID, tenant, err
+}
+
 func (a API) scoped(handler func(http.ResponseWriter, *http.Request, uuid.UUID, uuid.UUID) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token, e := a.token(r)
-		if e != nil {
-			failure(w, e)
-			return
+		user, tenant, err := a.requestWorkspace(r)
+		if err == nil {
+			err = handler(w, r, user, tenant)
 		}
-		u, e := a.Users.ResolvePrincipal(r.Context(), token.Issuer, token.Subject)
-		if e != nil {
-			failure(w, e)
-			return
-		}
-		t, e := oneUUID(r.Header.Values("X-Yijie-Tenant-ID"))
-		if e == nil {
-			e = handler(w, r, u.UserID, t)
-		}
-		if e != nil {
-			failure(w, e)
+		if err != nil {
+			failure(w, err)
 		}
 	}
 }

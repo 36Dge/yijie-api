@@ -104,9 +104,8 @@ func (s testIssuerKeys) KeySet(context.Context, string) (jwk.Set, error) { retur
 // provider, product issuer key or desktop authentication substitute is involved.
 type accountRequest func(string, string, string, uuid.UUID, uuid.UUID, any, any, int)
 
-func componentAccounts(t *testing.T, db *pgxpool.Pool) (func() string, accountRequest) {
+func componentIdentity(t *testing.T) (personal.Verifier, func() string) {
 	t.Helper()
-	ctx := context.Background()
 	const issuer = "https://accounts.component.invalid"
 	const client = "yijie-personal-desktop"
 	private, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -149,6 +148,13 @@ func componentAccounts(t *testing.T, db *pgxpool.Pool) (func() string, accountRe
 		}
 		return string(b)
 	}
+	return verifier, token
+}
+
+func componentAccounts(t *testing.T, db *pgxpool.Pool) (func() string, accountRequest) {
+	t.Helper()
+	ctx := context.Background()
+	verifier, token := componentIdentity(t)
 	api := httptest.NewServer(accountRoutes(db, verifier))
 	t.Cleanup(api.Close)
 	request := func(account, method, path string, tenant, id uuid.UUID, payload, out any, want int) {

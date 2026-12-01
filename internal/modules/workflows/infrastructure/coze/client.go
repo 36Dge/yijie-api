@@ -70,6 +70,11 @@ func (c *Client) Execute(ctx context.Context, r domain.Request) (domain.Response
 	if err != nil {
 		return domain.Response{}, domain.Fail("service_unavailable")
 	}
+	scope := domain.RequestWorkspace(ctx)
+	if scope.Key != domain.ScopeKey {
+		req.Header.Set("X-Yijie-Workflow-Owner", scope.Owner)
+		req.Header.Set("X-Yijie-Workflow-Tenant", scope.Tenant)
+	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("X-Yijie-Run-Epoch", c.epoch)
 	req.Header.Set("Accept", "application/json")

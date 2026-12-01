@@ -25,9 +25,9 @@ type Service interface {
 	Execute(context.Context, domain.Request) (domain.Response, error)
 }
 type session struct {
-	id, workflow string
-	digest       [32]byte
-	expires      time.Time
+	id, workflow, scope string
+	digest              [32]byte
+	expires             time.Time
 }
 type Handler struct {
 	service      Service
@@ -45,7 +45,14 @@ func New(service Service, token, epoch string, clock func() time.Time) *Handler 
 }
 func (h *Handler) Close() { h.mu.Lock(); defer h.mu.Unlock(); clear(h.sessions) }
 
-func (h *Handler) Routes() http.Handler {
+func (h *Handler) Routes() http.Handler { return h.routes(nil) }
+
+// PersonalRoutes uses verified account authority for every operation, including
+// editor lease renewal and closure. A browser cannot select an owner.
+func (h *Handler) PersonalRoutes(auth func(*http.Request) (context.Context, error)) http.Handler {
+	return h.routes(auth)
+}
+func (h *Handler) routes(auth func(*http.Request) (context.Context, error)) http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range []struct{ pattern, action string }{
 		{"GET /v1/workflow-local/status", "status"}, {"POST /v1/workflow-local/principal", "principal"},
@@ -60,7 +67,22 @@ func (h *Handler) Routes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.token)) != 1 || len(r.Header.Values("X-Yijie-Run-Epoch")) != 1 || r.Header.Get("X-Yijie-Run-Epoch") != h.epoch {
+		if auth != nil {
+			if r.Header.Get("Origin") != "" || len(r.Header.Values("X-Yijie-Workflow-Owner")) != 0 || len(r.Header.Values("X-Yijie-Workflow-Tenant")) != 0 {
+				writeFailure(w, domain.Fail("unauthorized"))
+				return
+			}
+			ctx, err := auth(r)
+			if err != nil {
+				writeFailure(w, err)
+				return
+			}
+			r = r.WithContext(ctx)
+		} else if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.token)) != 1 {
+			writeFailure(w, domain.Fail("unauthorized"))
+			return
+		}
+		if len(r.Header.Values("X-Yijie-Run-Epoch")) != 1 || r.Header.Get("X-Yijie-Run-Epoch") != h.epoch {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeFailure(w, domain.Fail("unauthorized"))
 			return
@@ -106,7 +128,9 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, action string) 
 	}
 	if action == "editor_close" {
 		h.mu.Lock()
-		delete(h.sessions, r.PathValue("session_id"))
+		if entry, ok := h.sessions[r.PathValue("session_id")]; ok && entry.scope == domain.RequestWorkspace(r.Context()).Key {
+			delete(h.sessions, r.PathValue("session_id"))
+		}
 		h.mu.Unlock()
 		writePayload(w, 200, "CloseResult", wire.CloseResult{Closed: true})
 		return
@@ -127,7 +151,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, action string) 
 			writeFailure(w, err)
 			return
 		}
-		secret, err := h.open(input.WorkflowId)
+		secret, err := h.open(r.Context(), input.WorkflowId)
 		if err != nil {
 			writeFailure(w, err)
 			return
@@ -242,14 +266,14 @@ func parseList(r *http.Request) (domain.Request, error) {
 	}
 	return result, nil
 }
-func (h *Handler) open(workflow string) (wire.EditorSessionSecret, error) {
+func (h *Handler) open(ctx context.Context, workflow string) (wire.EditorSessionSecret, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return wire.EditorSessionSecret{}, domain.Fail("internal_error")
 	}
 	encoded := hex.EncodeToString(secret)
 	now := h.clock()
-	entry := session{id: uuid.NewString(), workflow: workflow, digest: sha256.Sum256([]byte(encoded)), expires: now.Add(300 * time.Second)}
+	entry := session{scope: domain.RequestWorkspace(ctx).Key, id: uuid.NewString(), workflow: workflow, digest: sha256.Sum256([]byte(encoded)), expires: now.Add(300 * time.Second)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, s := range h.sessions {
@@ -280,7 +304,7 @@ func (h *Handler) authorizeSession(r *http.Request, workflow string) bool {
 			delete(h.sessions, id)
 			continue
 		}
-		if s.workflow == workflow && subtle.ConstantTimeCompare(digest[:], s.digest[:]) == 1 {
+		if s.scope == domain.RequestWorkspace(r.Context()).Key && s.workflow == workflow && subtle.ConstantTimeCompare(digest[:], s.digest[:]) == 1 {
 			return true
 		}
 	}

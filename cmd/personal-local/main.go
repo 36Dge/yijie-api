@@ -45,7 +45,11 @@ func run() (returnErr error) {
 		return errors.New("account service action required")
 	}
 	mode := os.Args[1]
-	if mode == "serve-ledger-rehearsal" {
+	if mode == "stage-cutover" || mode == "publish-cutover" {
+		if len(os.Args) != 3 {
+			return errors.New("a pre-approved local transfer run is required")
+		}
+	} else if mode == "serve-ledger-rehearsal" {
 		if len(os.Args) != 5 {
 			return errors.New("a run, previous receiver login and operator proof are required")
 		}
@@ -58,6 +62,9 @@ func run() (returnErr error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if mode == "stage-cutover" || mode == "publish-cutover" {
+		return realCutover(ctx, env, mode, os.Args[2])
+	}
 	if os.Args[1] == "rehearse-ledger" {
 		return rehearseDailyLedger(ctx, env, os.Stdout)
 	}
@@ -140,6 +147,22 @@ func run() (returnErr error) {
 		}()
 	}
 	mux := accountRoutes(pool, access)
+	if mode == "serve" && os.Getenv("YIJIE_PERSONAL_WORKFLOWS") == "true" {
+		closeEngine, err := mountPersonalWorkflows(mux, pool, access, env.Home)
+		if err != nil {
+			return err
+		}
+		defer closeEngine()
+	}
+	if value := os.Getenv("YIJIE_ACCOUNT_PREVIEW_RUN"); mode == "serve" && value != "" {
+		run, err := uuid.Parse(value)
+		if err != nil {
+			return err
+		}
+		if err = mountTransferPreview(ctx, mux, pool, access, env, run); err != nil {
+			return err
+		}
+	}
 	store := personal.Store{DB: pool}
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -170,7 +193,15 @@ func run() (returnErr error) {
 		})
 		privateHandler = http.NotFoundHandler()
 	}
-	return pl.Serve(ctx, pl.Endpoint{Port: "19443", TLS: external, Handler: publicHandler}, pl.Endpoint{Port: "19444", TLS: internal, Handler: privateHandler})
+	endpoints := []pl.Endpoint{{Port: "19443", TLS: external, Handler: publicHandler}, {Port: "19444", TLS: internal, Handler: privateHandler}}
+	if mode == "serve" && os.Getenv("YIJIE_PERSONAL_WEB") == "true" {
+		web, err := mountPersonalWeb(mux, pool, access, env.Home)
+		if err != nil {
+			return err
+		}
+		endpoints = append(endpoints, web)
+	}
+	return pl.Serve(ctx, endpoints...)
 }
 func main() {
 	if e := run(); e != nil {

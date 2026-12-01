@@ -1,7 +1,10 @@
 // Package domain contains workflow business values, independent of HTTP and storage.
 package domain
 
-import "context"
+import (
+	"context"
+	"github.com/google/uuid"
+)
 
 const (
 	OwnerID      = "12500000-0000-4000-8000-000000000001"
@@ -9,6 +12,25 @@ const (
 	ScopeKey     = "feat-153-local-v1"
 	MessageBytes = 524288
 )
+
+// A personal scope is attached only after verifying the caller's OIDC identity,
+// membership and workspace.use. Legacy deployment requests retain their own scope.
+type workspaceKey struct{}
+type Workspace struct{ Owner, Tenant, Key string }
+
+func PersonalContext(ctx context.Context, owner, tenant uuid.UUID) (context.Context, error) {
+	if owner == uuid.Nil || tenant == uuid.Nil || owner.String() == OwnerID || tenant.String() == TenantID {
+		return nil, Fail("unauthorized")
+	}
+	scope := Workspace{owner.String(), tenant.String(), "personal/" + owner.String() + "/" + tenant.String()}
+	return context.WithValue(ctx, workspaceKey{}, scope), nil
+}
+func RequestWorkspace(ctx context.Context) Workspace {
+	if scope, ok := ctx.Value(workspaceKey{}).(Workspace); ok {
+		return scope
+	}
+	return Workspace{OwnerID, TenantID, ScopeKey}
+}
 
 type Failure struct {
 	Code        string

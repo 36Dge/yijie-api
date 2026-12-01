@@ -42,7 +42,7 @@ var accountMarketPermissions = [...]Permission{
 }
 
 func PersonalOwnerPermissions() []Permission {
-	return append(InitialPermissions(), accountMarketPermissions[:]...)
+	return append(DefaultProductPermissions(), accountMarketPermissions[:]...)
 }
 
 var initialPermissions = [...]Permission{

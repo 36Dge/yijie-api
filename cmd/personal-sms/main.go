@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/36Dge/yijie-api/internal/modules/personal"
 	sms "github.com/36Dge/yijie-api/internal/modules/personalsms"
 	pl "github.com/36Dge/yijie-api/internal/platform/personallocal"
 	"github.com/google/uuid"
@@ -46,7 +45,7 @@ func run() error {
 			return e
 		}
 		ctx := context.Background()
-		db, e := personal.DedicatedPool(ctx, env.DSN)
+		db, e := pl.DedicatedPool(ctx, env.DSN)
 		if e != nil {
 			return e
 		}
@@ -105,7 +104,7 @@ func run() error {
 			return e
 		}
 		ctx := context.Background()
-		db, e := personal.DedicatedPool(ctx, env.DSN)
+		db, e := pl.DedicatedPool(ctx, env.DSN)
 		if e != nil {
 			return e
 		}
@@ -125,7 +124,7 @@ func run() error {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		db, e := personal.DedicatedPool(ctx, env.DSN)
+		db, e := pl.DedicatedPool(ctx, env.DSN)
 		if e != nil {
 			return e
 		}

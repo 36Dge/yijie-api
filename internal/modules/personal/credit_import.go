@@ -21,6 +21,7 @@ type LedgerRehearsal struct {
 	Source      *pgxpool.Pool
 	SourceScope uuid.UUID
 	Destination Store
+	operator    *OperatorCutover
 }
 
 type ImportCheckpoint struct {
@@ -57,6 +58,9 @@ func (r LedgerRehearsal) checkpoint(ctx context.Context, owner wire.PersonalWork
 	if batch == uuid.Nil || owner.UserId == uuid.Nil || owner.TenantId == uuid.Nil || r.SourceScope == uuid.Nil {
 		return out, ErrInvalid
 	}
+	if r.operator != nil && (r.operator.Owner != owner || r.operator.Run != batch || (publish && len(r.operator.Receipt) == 0)) {
+		return out, ErrDenied
+	}
 	src, err := r.Source.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return out, err
@@ -66,8 +70,11 @@ func (r LedgerRehearsal) checkpoint(ctx context.Context, owner wire.PersonalWork
 	if err != nil {
 		return out, err
 	}
+	if r.operator != nil && !bytes.Equal(r.operator.SourceKey, check.SourceKey) {
+		return out, ErrConflict
+	}
 	err = pgx.BeginFunc(ctx, r.Destination.DB, func(tx pgx.Tx) error {
-		if e := requireRehearsal(ctx, tx); e != nil {
+		if e := r.destinationScope(ctx, tx); e != nil {
 			return e
 		}
 		if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,179))", hex.EncodeToString(check.SourceKey)); e != nil {
@@ -122,6 +129,15 @@ func (r LedgerRehearsal) checkpoint(ctx context.Context, owner wire.PersonalWork
 		}
 		if _, e = tx.Exec(ctx, `UPDATE personal_credit_imports SET target_before=$2,published_revision=$3 WHERE id=$1`, out.ID, balance, next); e != nil {
 			return e
+		}
+		if r.operator != nil {
+			tag, err := tx.Exec(ctx, `UPDATE personal_daily_cutovers SET stage='published',component_receipt=$2::jsonb,published_at=clock_timestamp() WHERE run=$1 AND stage='staged'`, batch, r.operator.Receipt)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrConflict
+			}
 		}
 		out.TargetBefore, out.PublishedRevision = &balance, &next
 		return auditImport(ctx, tx, owner.TenantId, out.ID, batch, "published")

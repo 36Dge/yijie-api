@@ -39,7 +39,8 @@ func (s *Service) Execute(ctx context.Context, request domain.Request) (domain.R
 			return domain.Response{}, err
 		}
 		p := response.Principal
-		if p == nil || p.OwnerID != domain.OwnerID || p.TenantID != domain.TenantID || p.UserID == "" || p.SpaceID == "" {
+		expected := domain.RequestWorkspace(ctx)
+		if p == nil || p.OwnerID != expected.Owner || p.TenantID != expected.Tenant || p.UserID == "" || p.SpaceID == "" {
 			return domain.Response{}, domain.Fail("protocol_mismatch")
 		}
 		if err := s.repo.BindPrincipal(ctx, *p); err != nil {

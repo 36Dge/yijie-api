@@ -57,7 +57,7 @@ func (r LedgerRehearsal) ObserveReceipt(ctx context.Context, claim uuid.UUID, op
 		return uuid.Nil, missing(e)
 	}
 	err = pgx.BeginFunc(ctx, r.Destination.DB, func(tx pgx.Tx) error {
-		if e := requireRehearsal(ctx, tx); e != nil {
+		if e := r.destinationScope(ctx, tx); e != nil {
 			return e
 		}
 		e := tx.QueryRow(ctx, `SELECT b.binding_id FROM personal_credit_imports i JOIN personal_imported_operations b ON b.import_id=i.id

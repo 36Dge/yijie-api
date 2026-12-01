@@ -56,6 +56,13 @@ func (s Store) Admit(ctx context.Context, user, tenant, key uuid.UUID, in wire.S
 		if e != nil {
 			return e
 		}
+		var maintenance bool
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM personal_daily_cutovers WHERE user_id=$1 AND tenant_id=$2 AND stage='staged')", user, tenant).Scan(&maintenance); e != nil {
+			return e
+		}
+		if maintenance {
+			return ErrConflict
+		}
 		if in.TaskId != nil {
 			var exists bool
 			e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM personal_conversation_sends p JOIN tasks t ON t.id=p.task_id
