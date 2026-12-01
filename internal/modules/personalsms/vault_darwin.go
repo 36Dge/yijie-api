@@ -9,7 +9,7 @@ int yj178_interaction(int allow);
 int yj178_read(unsigned char **out, size_t *n);
 int yj178_save(void *p, size_t n);
 int yj178_probe(void);
-int yj178_form(const char *routing, unsigned char **out, size_t *n);
+int yj178_form(const char *routing, int openRegistration, unsigned char **out, size_t *n);
 void yj178_release(void *p, size_t n);
 */
 import "C"
@@ -58,7 +58,7 @@ func keychainSave(value []byte) error {
 	}
 	return keychainStatus(C.yj178_save(unsafe.Pointer(&value[0]), C.size_t(len(value))))
 }
-func showForm(previous Config) ([]byte, error) {
+func showForm(previous Config, openRegistration bool) ([]byte, error) {
 	var defaults *C.char
 	if previous.Campaign != uuid.Nil {
 		// The native form receives only editable routing metadata.
@@ -71,7 +71,11 @@ func showForm(previous Config) ([]byte, error) {
 	}
 	var p *C.uchar
 	var n C.size_t
-	status := C.yj178_form(defaults, &p, &n)
+	var open C.int
+	if openRegistration {
+		open = 1
+	}
+	status := C.yj178_form(defaults, open, &p, &n)
 	if status == 1 {
 		return nil, ErrCancelled
 	}

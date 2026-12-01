@@ -48,6 +48,10 @@ func bindIdentity(ctx context.Context, db *pgxpool.Pool, c *Config) error {
 		return nil
 	})
 }
+func (c Config) CheckIdentity(ctx context.Context, db *pgxpool.Pool) error {
+	return bindIdentity(ctx, db, &c)
+}
+
 func CheckProtectedIdentity(ctx context.Context, db *pgxpool.Pool) error {
 	c, e := Load()
 	if errors.Is(e, ErrUnconfigured) {

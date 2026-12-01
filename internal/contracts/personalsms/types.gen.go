@@ -49,20 +49,70 @@ func (e ErrorCode) Valid() bool {
 	}
 }
 
+// Defines values for ErrorReason.
+const (
+	DailyLimit           ErrorReason = "daily_limit"
+	FrequencyLimit       ErrorReason = "frequency_limit"
+	OperatorBudget       ErrorReason = "operator_budget"
+	OutcomeUnknown       ErrorReason = "outcome_unknown"
+	Recipient            ErrorReason = "recipient"
+	ServiceBilling       ErrorReason = "service_billing"
+	ServiceBusy          ErrorReason = "service_busy"
+	ServiceConfiguration ErrorReason = "service_configuration"
+	ServiceNotEnabled    ErrorReason = "service_not_enabled"
+	VerificationFailed   ErrorReason = "verification_failed"
+)
+
+// Valid indicates whether the value is a known member of the ErrorReason enum.
+func (e ErrorReason) Valid() bool {
+	switch e {
+	case DailyLimit:
+		return true
+	case FrequencyLimit:
+		return true
+	case OperatorBudget:
+		return true
+	case OutcomeUnknown:
+		return true
+	case Recipient:
+		return true
+	case ServiceBilling:
+		return true
+	case ServiceBusy:
+		return true
+	case ServiceConfiguration:
+		return true
+	case ServiceNotEnabled:
+		return true
+	case VerificationFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Error defines model for Error.
 type Error struct {
-	Code              ErrorCode `json:"code"`
-	RetryAfterSeconds *int64    `json:"retry_after_seconds,omitempty"`
+	Code ErrorCode `json:"code"`
+
+	// Reason Safe user-facing classification of the supplier result or the separate operator budget.
+	Reason            *ErrorReason `json:"reason,omitempty"`
+	RetryAfterSeconds *int64       `json:"retry_after_seconds,omitempty"`
 }
 
 // ErrorCode defines model for Error.Code.
 type ErrorCode string
 
+// ErrorReason Safe user-facing classification of the supplier result or the separate operator budget.
+type ErrorReason string
+
 // SmsChallenge defines model for SmsChallenge.
 type SmsChallenge struct {
 	ChallengeId openapi_types.UUID `json:"challenge_id"`
 	ExpiresAt   time.Time          `json:"expires_at"`
-	ResendAt    time.Time          `json:"resend_at"`
+
+	// ResendAt Compatibility timestamp. The bridge imposes no additional resend interval.
+	ResendAt time.Time `json:"resend_at"`
 }
 
 // SmsIntent defines model for SmsIntent.

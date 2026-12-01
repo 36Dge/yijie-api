@@ -125,11 +125,11 @@ func TestPersonalSmsCorrectionAndResend(t *testing.T) {
 		t.Fatal(err)
 	}
 	const first, second = "+8610000000000", "+8610000000001"
-	config := Config{IndexKey: key, Campaign: uuid.New(), Limit: 3}
+	config := Config{IndexKey: key, Campaign: uuid.New(), Limit: 4}
 	for _, number := range []string{first, second} {
 		config.Allowed = append(config.Allowed, hex.EncodeToString(config.key(number)))
 	}
-	provider := &localProvider{}
+	provider := &sendDecisionProvider{}
 	service := Service{DB: personaltest.Pool(t), Config: config, Provider: provider}
 	request := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), Phone: first, AttemptExpiresAt: time.Now().Add(3 * time.Minute)}
 	initial, err := service.Send(ctx, request)
@@ -140,10 +140,16 @@ func TestPersonalSmsCorrectionAndResend(t *testing.T) {
 	if _, err = service.Verify(ctx, initial.ChallengeId, proof); !errors.Is(err, ErrExpired) {
 		t.Fatal("an ordinary mistyped code was accepted", err)
 	}
+	provider.decision = &providerFailure{reason: "frequency_limit"}
 	request.SendIntentId = uuid.New()
-	if _, err = service.Send(ctx, request); !errors.Is(err, ErrRate) || provider.sends != 1 {
-		t.Fatal("a second click before the cooldown dispatched another message", err)
+	if _, err = service.Send(ctx, request); !errors.Is(err, ErrRate) || provider.sends != 2 {
+		t.Fatal("supplier frequency refusal was lost", err)
 	}
+	proof.Code = "001234"
+	if _, err = service.Verify(ctx, initial.ChallengeId, proof); err != nil {
+		t.Fatal("a rejected resend replaced the previous proof", err)
+	}
+	provider.decision = nil
 	short := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), Phone: second, AttemptExpiresAt: time.Now().Add(2 * time.Second)}
 	expiring, err := service.Send(ctx, short)
 	if err != nil {
@@ -154,14 +160,14 @@ func TestPersonalSmsCorrectionAndResend(t *testing.T) {
 	if _, err = service.Verify(ctx, expiring.ChallengeId, otherProof); !errors.Is(err, ErrExpired) {
 		t.Fatal("an expired form allowed verification", err)
 	}
-	time.Sleep(time.Until(initial.ResendAt) + 30*time.Millisecond)
+	request.SendIntentId = uuid.New()
 	replacement, err := service.Send(ctx, request)
 	if err != nil || replacement.ChallengeId == initial.ChallengeId {
 		t.Fatal("resend did not create a fresh challenge", err)
 	}
 	proof.Code = "001234"
 	if _, err = service.Verify(ctx, initial.ChallengeId, proof); !errors.Is(err, ErrExpired) {
-		t.Fatal("the prior challenge was usable after a successful resend", err)
+		t.Fatal("the consumed challenge was reused", err)
 	}
 	if subject, err := service.Verify(ctx, replacement.ChallengeId, proof); err != nil || subject == uuid.Nil {
 		t.Fatal("corrected code did not complete the current challenge", err)

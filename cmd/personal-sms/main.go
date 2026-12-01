@@ -17,17 +17,25 @@ import (
 
 func init() { runtime.LockOSThread() }
 func run() error {
-	if len(os.Args) != 2 {
-		return errors.New("expected probe, setup, configure, authorize, status, diagnose, audit-recent-sends or serve")
+	if len(os.Args) < 2 {
+		return errors.New("SMS operator action required")
 	}
-	attended := os.Args[1] == "setup" || os.Args[1] == "configure" || os.Args[1] == "authorize"
+	action := os.Args[1]
+	if action == "renew-budget" {
+		if len(os.Args) != 3 || len(os.Args[2]) != len("2006-01") {
+			return errors.New("renew-budget requires the current UTC month")
+		}
+	} else if len(os.Args) != 2 {
+		return errors.New("unexpected SMS operator arguments")
+	}
+	attended := action == "setup" || action == "configure" || action == "configure-open" || action == "authorize"
 	if err := sms.SetKeychainInteraction(attended); err != nil {
 		return err
 	}
 	switch os.Args[1] {
 	case "probe":
 		return sms.Probe()
-	case "setup", "configure":
+	case "setup", "configure", "configure-open":
 		env, e := pl.Load()
 		if e != nil {
 			return e
@@ -60,7 +68,7 @@ func run() error {
 				return e
 			}
 		}
-		if e = sms.Configure(); e != nil {
+		if e = sms.Configure(action == "configure-open"); e != nil {
 			return e
 		}
 		return sms.CheckProtectedIdentity(ctx, db)
@@ -101,16 +109,12 @@ func run() error {
 	case "status", "authorize":
 		_, e := sms.Load()
 		return e
-	case "serve":
+	case "serve", "serve-open", "renew-budget":
 		env, e := pl.Load()
 		if e != nil {
 			return errors.New("personal environment unavailable")
 		}
 		c, e := sms.Load()
-		if e != nil {
-			return e
-		}
-		provider, e := sms.NewAliyun(c)
 		if e != nil {
 			return e
 		}
@@ -121,10 +125,25 @@ func run() error {
 			return e
 		}
 		defer db.Close()
-		if e = sms.CheckProtectedIdentity(ctx, db); e != nil {
+		if e = c.CheckIdentity(ctx, db); e != nil {
 			return e
 		}
-		s := sms.Service{DB: db, Config: c, Provider: provider}
+		if action == "renew-budget" {
+			return sms.PrepareBudget(ctx, db, c, os.Args[2])
+		}
+		open := action == "serve-open"
+		if open {
+			if e = sms.PrepareBudget(ctx, db, c, ""); e != nil {
+				return e
+			}
+		} else if len(c.Allowed) != 2 || c.Limit > 100 {
+			return errors.New("restricted SMS configuration unavailable")
+		}
+		provider, e := sms.NewAliyun(c)
+		if e != nil {
+			return e
+		}
+		s := sms.Service{DB: db, Config: c, Provider: provider, OpenRegistration: open}
 		if e = s.Cleanup(ctx); e != nil {
 			return errors.New("SMS state unavailable")
 		}

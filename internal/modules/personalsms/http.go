@@ -60,22 +60,36 @@ func reply(w http.ResponseWriter, v any, e error) {
 	}
 	code := wire.ErrorCode("unavailable")
 	status := 503
-	var retry *int64
+	var reason wire.ErrorReason
 	switch {
 	case errors.Is(e, ErrInvalid):
 		status, code = 400, "invalid_request"
 	case errors.Is(e, ErrExpired):
 		status, code = 403, "expired"
+	case errors.Is(e, ErrBudget):
+		status, code, reason = 429, "rate_limited", wire.OperatorBudget
 	case errors.Is(e, ErrRate):
 		status, code = 429, "rate_limited"
 	case errors.Is(e, ErrUnknown):
 		status, code = 503, "result_unknown"
 	}
-	if code == "rate_limited" || code == "result_unknown" {
-		n := int64(60)
-		retry = &n
-		w.Header().Set("Retry-After", "60")
+	var supplier *providerFailure
+	if errors.As(e, &supplier) {
+		switch supplier.reason {
+		case "daily_limit", "frequency_limit", "recipient", "verification_failed", "service_busy", "service_not_enabled":
+			reason = wire.ErrorReason(supplier.reason)
+		case "billing":
+			reason = wire.ServiceBilling
+		case "access_key", "ram_permission", "sms_signature", "sms_template", "template_parameters", "sms_scheme", "request_parameters":
+			reason = wire.ServiceConfiguration
+		default:
+			reason = wire.OutcomeUnknown
+		}
+	}
+	body := wire.Error{Code: code}
+	if reason != "" {
+		body.Reason = &reason
 	}
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(wire.Error{Code: code, RetryAfterSeconds: retry})
+	_ = json.NewEncoder(w).Encode(body)
 }

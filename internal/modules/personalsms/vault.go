@@ -70,8 +70,11 @@ func (c Config) aead() (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 func (c Config) validate() error {
-	if c.ID == "" || c.Secret == "" || len(c.ID) > 256 || len(c.Secret) > 256 || c.Sign == "" || len(c.Sign) > 256 || c.Template == "" || len(c.Template) > 64 || len([]rune(c.Scheme)) > 20 || c.Campaign == uuid.Nil || len(c.IndexKey) != 32 || c.Limit < 1 || c.Limit > 100 || len(c.Allowed) != 2 || c.Allowed[0] == c.Allowed[1] {
+	if c.ID == "" || c.Secret == "" || len(c.ID) > 256 || len(c.Secret) > 256 || c.Sign == "" || len(c.Sign) > 256 || c.Template == "" || len(c.Template) > 64 || len([]rune(c.Scheme)) > 20 || c.Campaign == uuid.Nil || len(c.IndexKey) != 32 || c.Limit < 1 || c.Limit > 1_000_000 {
 		return errors.New("invalid SMS configuration")
+	}
+	if len(c.Allowed) != 0 && (len(c.Allowed) != 2 || c.Allowed[0] == c.Allowed[1]) {
+		return errors.New("invalid recipient binding")
 	}
 	for _, k := range c.Allowed {
 		b, e := hex.DecodeString(k)
@@ -95,7 +98,7 @@ func Load() (Config, error) {
 	}
 	return c, nil
 }
-func Configure() error {
+func Configure(openRegistration bool) error {
 	if e := Probe(); e != nil {
 		return e
 	}
@@ -103,7 +106,7 @@ func Configure() error {
 	if e != nil && !errors.Is(e, ErrUnconfigured) {
 		return e
 	}
-	form, e := showForm(previous)
+	form, e := showForm(previous, openRegistration)
 	if e != nil {
 		return e
 	}
@@ -123,7 +126,7 @@ func Configure() error {
 		}
 		c.Campaign = uuid.New()
 	}
-	if input.A == "" && input.B == "" {
+	if openRegistration || input.A == "" && input.B == "" {
 		c.Allowed = previous.Allowed
 	} else {
 		a, b := normalizePhone(input.A), normalizePhone(input.B)
@@ -134,6 +137,9 @@ func Configure() error {
 	}
 	if e = c.validate(); e != nil {
 		return e
+	}
+	if !openRegistration && (len(c.Allowed) != 2 || c.Limit > 100) {
+		return errors.New("restricted setup requires two recipients and a limit of 1 to 100")
 	}
 	raw, e := json.Marshal(c)
 	if e != nil {

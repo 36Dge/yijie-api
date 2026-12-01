@@ -17,6 +17,13 @@ func TestProviderFailureReasonIsContentFree(t *testing.T) {
 		{"InvalidParameter.SmsTemplateCode", "sms_template"},
 		{"isv.SMS_TEMPLATE_PARAM_ILLEGAL", "template_parameters"},
 		{"FUNCTION_NOT_OPENED", "service_not_enabled"},
+		{"BUSINESS_LIMIT_CONTROL", "daily_limit"},
+		{"isv.BUSINESS_LIMIT_CONTROL", "frequency_limit"},
+		{"FREQUENCY_FAIL", "frequency_limit"},
+		{"biz.FREQUENCY", "frequency_limit"},
+		{"isp.QPS_LIMIT", "service_busy"},
+		{"MOBILE_NUMBER_ILLEGAL", "recipient"},
+		{"isv.ValidateFail", "verification_failed"},
 		{"INVALID_PARAMETERS", "request_parameters"},
 		{"unexpected-detail", "provider_error"},
 	} {

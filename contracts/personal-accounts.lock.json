@@ -1,14 +1,14 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": "yijie-contracts",
-  "commit": "71beb21a50b850803e9f7bb72e18ec9a54bc1727",
+  "commit": "95f8017df47803f55acb49c06c9b8591298ddf64",
   "files": {
-    "openapi/public/personal-accounts.yaml": "f3bbc8fd72624955e36e7adc27194824d25197a183a45ad314eb6f7048b35d11",
-    "internal/contracts/personalaccounts/types.gen.go": "96d35c9413567f7fe4e00d6dc9c98fd6561f5cc75355e06ca3ecd85963cfce0d",
-    "openapi/internal/personal-execution.yaml": "8390ec6d16cd34ce5e0021244ac64b5f59dc71adc5b74ba0eaa17350a25c08e5",
+    "openapi/public/personal-accounts.yaml": "2665426d61bcc0b080f6824b02c426acc16cd951d68b6e4aa0ed7ba849c5a5ce",
+    "internal/contracts/personalaccounts/types.gen.go": "a9cf4c142cf04b835c787d563f8f74296cb53aaac6aeb1e9b536a36446240c17",
+    "openapi/internal/personal-execution.yaml": "c3ecd45ee05b13620e21aa768186bb4d7eca237fca7cb9f708bcba3dc068b307",
     "openapi/turn-credits/turn-credits.yaml": "2c205c47061a8eae4b9de4d266ea90c6cead01375fec696407624a58f13c9146",
-    "internal/contracts/personalexecution/types.gen.go": "e2ee954e71da3889cf5731e1c7c4b63cb51ac36b29b37b90aed09369d276963d",
-    "openapi/internal/personal-sms.yaml": "677d502ad2912d6a4fb3e5fcf924f489a29f69669c186b1c80d82ec515248116",
-    "internal/contracts/personalsms/types.gen.go": "16b8a2c66d636ae688b191b888614f2fe2d92306d01472c172b35ecdbd32b02b"
+    "internal/contracts/personalexecution/types.gen.go": "e9fe5e31dba19429cb0e06259e10e7a548a97b8621dbcdbad17ea44397ca7737",
+    "openapi/internal/personal-sms.yaml": "12e104e37a7ae21b1ec9981782433c26501b829accc133d155e8ef1635605139",
+    "internal/contracts/personalsms/types.gen.go": "6d8d3f569fd5bd8dcf9c74ecbbe889806aeb592b4b92262d3137e82ce3abd8c4"
   }
 }

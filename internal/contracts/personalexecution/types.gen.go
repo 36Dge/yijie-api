@@ -8,7 +8,8 @@ import (
 )
 
 const (
-	HostIdentityScopes hostIdentityContextKey = "hostIdentity.Scopes"
+	HostIdentityScopes       hostIdentityContextKey       = "hostIdentity.Scopes"
+	SettlementIdentityScopes settlementIdentityContextKey = "settlementIdentity.Scopes"
 )
 
 // Defines values for ClaimResultState.
@@ -194,8 +195,19 @@ type Error struct {
 // ErrorCode defines model for Error.Code.
 type ErrorCode string
 
+// ImportedReceipt defines model for ImportedReceipt.
+type ImportedReceipt struct {
+	Lines []CreditLine `json:"lines"`
+}
+
 // hostIdentityContextKey is the context key for hostIdentity security scheme
 type hostIdentityContextKey string
+
+// settlementIdentityContextKey is the context key for settlementIdentity security scheme
+type settlementIdentityContextKey string
+
+// SettleImportedCreditReceiptJSONRequestBody defines body for SettleImportedCreditReceipt for application/json ContentType.
+type SettleImportedCreditReceiptJSONRequestBody = ImportedReceipt
 
 // PostPersonalCreditEventJSONRequestBody defines body for PostPersonalCreditEvent for application/json ContentType.
 type PostPersonalCreditEventJSONRequestBody = CreditEvent

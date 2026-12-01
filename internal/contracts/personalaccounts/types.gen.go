@@ -13,6 +13,27 @@ const (
 	UserBearerScopes userBearerContextKey = "userBearer.Scopes"
 )
 
+// Defines values for CreditPostingLinePageCoverage.
+const (
+	Complete   CreditPostingLinePageCoverage = "complete"
+	Partial    CreditPostingLinePageCoverage = "partial"
+	Unrecorded CreditPostingLinePageCoverage = "unrecorded"
+)
+
+// Valid indicates whether the value is a known member of the CreditPostingLinePageCoverage enum.
+func (e CreditPostingLinePageCoverage) Valid() bool {
+	switch e {
+	case Complete:
+		return true
+	case Partial:
+		return true
+	case Unrecorded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreditSnapshotState.
 const (
 	Pending   CreditSnapshotState = "pending"
@@ -36,40 +57,70 @@ func (e CreditSnapshotState) Valid() bool {
 
 // Defines values for ErrorCode.
 const (
-	AccessDenied        ErrorCode = "access_denied"
-	Expired             ErrorCode = "expired"
-	IdempotencyConflict ErrorCode = "idempotency_conflict"
-	InsufficientCredits ErrorCode = "insufficient_credits"
-	InvalidRequest      ErrorCode = "invalid_request"
-	NotFound            ErrorCode = "not_found"
-	RateLimited         ErrorCode = "rate_limited"
-	ResultUnknown       ErrorCode = "result_unknown"
-	Unauthenticated     ErrorCode = "unauthenticated"
-	Unavailable         ErrorCode = "unavailable"
+	ErrorCodeAccessDenied        ErrorCode = "access_denied"
+	ErrorCodeExpired             ErrorCode = "expired"
+	ErrorCodeIdempotencyConflict ErrorCode = "idempotency_conflict"
+	ErrorCodeInsufficientCredits ErrorCode = "insufficient_credits"
+	ErrorCodeInvalidRequest      ErrorCode = "invalid_request"
+	ErrorCodeNotFound            ErrorCode = "not_found"
+	ErrorCodeRateLimited         ErrorCode = "rate_limited"
+	ErrorCodeResultUnknown       ErrorCode = "result_unknown"
+	ErrorCodeUnauthenticated     ErrorCode = "unauthenticated"
+	ErrorCodeUnavailable         ErrorCode = "unavailable"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
 func (e ErrorCode) Valid() bool {
 	switch e {
-	case AccessDenied:
+	case ErrorCodeAccessDenied:
 		return true
-	case Expired:
+	case ErrorCodeExpired:
 		return true
-	case IdempotencyConflict:
+	case ErrorCodeIdempotencyConflict:
 		return true
-	case InsufficientCredits:
+	case ErrorCodeInsufficientCredits:
 		return true
-	case InvalidRequest:
+	case ErrorCodeInvalidRequest:
 		return true
-	case NotFound:
+	case ErrorCodeNotFound:
 		return true
-	case RateLimited:
+	case ErrorCodeRateLimited:
 		return true
-	case ResultUnknown:
+	case ErrorCodeResultUnknown:
 		return true
-	case Unauthenticated:
+	case ErrorCodeUnauthenticated:
 		return true
-	case Unavailable:
+	case ErrorCodeUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PersonalCreditPostingKind.
+const (
+	Adjustment        PersonalCreditPostingKind = "adjustment"
+	InitialGrant      PersonalCreditPostingKind = "initial_grant"
+	MigrationTransfer PersonalCreditPostingKind = "migration_transfer"
+	Other             PersonalCreditPostingKind = "other"
+	SignupAward       PersonalCreditPostingKind = "signup_award"
+	TurnCharge        PersonalCreditPostingKind = "turn_charge"
+)
+
+// Valid indicates whether the value is a known member of the PersonalCreditPostingKind enum.
+func (e PersonalCreditPostingKind) Valid() bool {
+	switch e {
+	case Adjustment:
+		return true
+	case InitialGrant:
+		return true
+	case MigrationTransfer:
+		return true
+	case Other:
+		return true
+	case SignupAward:
+		return true
+	case TurnCharge:
 		return true
 	default:
 		return false
@@ -103,6 +154,59 @@ func (e SendAdmissionState) Valid() bool {
 	}
 }
 
+// Defines values for LedgerBook.
+const (
+	LedgerBookAccount  LedgerBook = "account"
+	LedgerBookImported LedgerBook = "imported"
+)
+
+// Valid indicates whether the value is a known member of the LedgerBook enum.
+func (e LedgerBook) Valid() bool {
+	switch e {
+	case LedgerBookAccount:
+		return true
+	case LedgerBookImported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListPersonalCreditPostingsParamsBook.
+const (
+	ListPersonalCreditPostingsParamsBookAccount  ListPersonalCreditPostingsParamsBook = "account"
+	ListPersonalCreditPostingsParamsBookImported ListPersonalCreditPostingsParamsBook = "imported"
+)
+
+// Valid indicates whether the value is a known member of the ListPersonalCreditPostingsParamsBook enum.
+func (e ListPersonalCreditPostingsParamsBook) Valid() bool {
+	switch e {
+	case ListPersonalCreditPostingsParamsBookAccount:
+		return true
+	case ListPersonalCreditPostingsParamsBookImported:
+		return true
+	default:
+		return false
+	}
+}
+
+// CreditPostingLinePage defines model for CreditPostingLinePage.
+type CreditPostingLinePage struct {
+	// Coverage Completeness of the original evidence for this posting, independent of pagination.
+	Coverage   CreditPostingLinePageCoverage `json:"coverage"`
+	Items      []PersonalPricingLine         `json:"items"`
+	NextCursor *string                       `json:"next_cursor,omitempty"`
+}
+
+// CreditPostingLinePageCoverage Completeness of the original evidence for this posting, independent of pagination.
+type CreditPostingLinePageCoverage string
+
+// CreditPostingPage defines model for CreditPostingPage.
+type CreditPostingPage struct {
+	Items      []PersonalCreditPosting `json:"items"`
+	NextCursor *string                 `json:"next_cursor,omitempty"`
+}
+
 // CreditSnapshot defines model for CreditSnapshot.
 type CreditSnapshot struct {
 	BalanceHundredths int64               `json:"balance_hundredths"`
@@ -123,6 +227,35 @@ type Error struct {
 
 // ErrorCode defines model for Error.Code.
 type ErrorCode string
+
+// HistoricalTaskBinding defines model for HistoricalTaskBinding.
+type HistoricalTaskBinding struct {
+	ConversationRef openapi_types.UUID `json:"conversation_ref"`
+	TaskId          openapi_types.UUID `json:"task_id"`
+}
+
+// PersonalCreditPosting defines model for PersonalCreditPosting.
+type PersonalCreditPosting struct {
+	DeltaHundredths int64                     `json:"delta_hundredths"`
+	Kind            PersonalCreditPostingKind `json:"kind"`
+	PostingId       openapi_types.UUID        `json:"posting_id"`
+
+	// RecordedAt Original posting time, omitted if the source did not record it.
+	RecordedAt *time.Time `json:"recorded_at,omitempty"`
+	Revision   int64      `json:"revision"`
+}
+
+// PersonalCreditPostingKind defines model for PersonalCreditPosting.Kind.
+type PersonalCreditPostingKind string
+
+// PersonalPricingLine defines model for PersonalPricingLine.
+type PersonalPricingLine struct {
+	Basis       string `json:"basis"`
+	Meter       string `json:"meter"`
+	Quantity    int64  `json:"quantity"`
+	Tariff      string `json:"tariff"`
+	UnitNanoCny int64  `json:"unit_nano_cny"`
+}
 
 // PersonalWorkspace defines model for PersonalWorkspace.
 type PersonalWorkspace struct {
@@ -149,8 +282,59 @@ type SendIntent struct {
 	TaskId          *openapi_types.UUID `json:"task_id,omitempty"`
 }
 
+// ConversationRef defines model for ConversationRef.
+type ConversationRef = openapi_types.UUID
+
+// LedgerBook defines model for LedgerBook.
+type LedgerBook string
+
+// PageCursor defines model for PageCursor.
+type PageCursor = string
+
+// PageSize defines model for PageSize.
+type PageSize = int
+
+// PersonalTenant defines model for PersonalTenant.
+type PersonalTenant = openapi_types.UUID
+
+// PostingId defines model for PostingId.
+type PostingId = openapi_types.UUID
+
+// ThreadId defines model for ThreadId.
+type ThreadId = openapi_types.UUID
+
+// TurnId defines model for TurnId.
+type TurnId = openapi_types.UUID
+
+// AccessDenied defines model for AccessDenied.
+type AccessDenied = Error
+
+// InvalidInput defines model for InvalidInput.
+type InvalidInput = Error
+
+// MissingResource defines model for MissingResource.
+type MissingResource = Error
+
+// Unauthenticated defines model for Unauthenticated.
+type Unauthenticated = Error
+
+// Unavailable defines model for Unavailable.
+type Unavailable = Error
+
 // userBearerContextKey is the context key for userBearer security scheme
 type userBearerContextKey string
+
+// ReadPersonalHistoryBindingParams defines parameters for ReadPersonalHistoryBinding.
+type ReadPersonalHistoryBindingParams struct {
+	// XYijieTenantID Requested personal tenant, checked against live membership.
+	XYijieTenantID PersonalTenant `json:"X-Yijie-Tenant-ID"`
+}
+
+// ReadPersonalHistoryTurnCreditsParams defines parameters for ReadPersonalHistoryTurnCredits.
+type ReadPersonalHistoryTurnCreditsParams struct {
+	// XYijieTenantID Requested personal tenant, checked against live membership.
+	XYijieTenantID PersonalTenant `json:"X-Yijie-Tenant-ID"`
+}
 
 // AdmitPersonalSendParams defines parameters for AdmitPersonalSend.
 type AdmitPersonalSendParams struct {
@@ -174,6 +358,29 @@ type ReadPersonalCreditsParams struct {
 
 	// XYijieTenantID Active tenant selection; membership is verified independently.
 	XYijieTenantID openapi_types.UUID `json:"X-Yijie-Tenant-ID"`
+}
+
+// ListPersonalCreditPostingsParams defines parameters for ListPersonalCreditPostings.
+type ListPersonalCreditPostingsParams struct {
+	// Book The target ledger or the original imported journal.
+	Book   *ListPersonalCreditPostingsParamsBook `form:"book,omitempty" json:"book,omitempty"`
+	Limit  *PageSize                             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *PageCursor                           `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XYijieTenantID Requested personal tenant, checked against live membership.
+	XYijieTenantID PersonalTenant `json:"X-Yijie-Tenant-ID"`
+}
+
+// ListPersonalCreditPostingsParamsBook defines parameters for ListPersonalCreditPostings.
+type ListPersonalCreditPostingsParamsBook string
+
+// ListPersonalCreditPostingLinesParams defines parameters for ListPersonalCreditPostingLines.
+type ListPersonalCreditPostingLinesParams struct {
+	Limit  *PageSize   `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *PageCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XYijieTenantID Requested personal tenant, checked against live membership.
+	XYijieTenantID PersonalTenant `json:"X-Yijie-Tenant-ID"`
 }
 
 // AdmitPersonalSendJSONRequestBody defines body for AdmitPersonalSend for application/json ContentType.

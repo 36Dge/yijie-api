@@ -47,17 +47,19 @@ type providerFailure struct {
 }
 
 func (f *providerFailure) Error() string { return ErrProvider.Error() }
-func (f *providerFailure) Unwrap() error { return ErrProvider }
-
-func (f *providerFailure) sendResult() error {
+func (f *providerFailure) Unwrap() error {
 	if f.ambiguous {
 		return ErrUnknown
 	}
 	switch f.reason {
-	case "frequency_limit":
+	case "frequency_limit", "daily_limit":
 		return ErrRate
+	case "verification_failed":
+		return ErrExpired
+	case "recipient":
+		return ErrInvalid
 	case "access_key", "ram_permission", "sms_signature", "sms_template", "template_parameters",
-		"sms_scheme", "service_not_enabled", "billing", "recipient", "request_parameters":
+		"sms_scheme", "service_not_enabled", "billing", "request_parameters", "service_busy":
 		return ErrProvider
 	default:
 		return ErrUnknown
@@ -95,6 +97,12 @@ func providerSymbol(code string) string {
 func providerFailureReason(code string, err error) string {
 	code = strings.ToUpper(providerCode(code, err))
 	switch {
+	case code == "BUSINESS_LIMIT_CONTROL":
+		return "daily_limit"
+	case code == "ISV.VALIDATEFAIL":
+		return "verification_failed"
+	case code == "ISP.QPS_LIMIT", code == "THROTTLING", strings.HasPrefix(code, "THROTTLING."):
+		return "service_busy"
 	case strings.Contains(code, "ACCESSKEY"), strings.Contains(code, "SIGNATUREDOESNOTMATCH"), strings.Contains(code, "INVALIDSECURITYTOKEN"):
 		return "access_key"
 	case strings.Contains(code, "FORBIDDEN"), strings.Contains(code, "ACCESSDENIED"), strings.Contains(code, "UNAUTHORIZED"), strings.Contains(code, "PERMISSION"):
@@ -111,7 +119,7 @@ func providerFailureReason(code string, err error) string {
 		return "service_not_enabled"
 	case strings.Contains(code, "OUT_OF_SERVICE"), strings.Contains(code, "BALANCE"), strings.Contains(code, "ARREAR"):
 		return "billing"
-	case strings.Contains(code, "LIMIT"), strings.Contains(code, "FREQUEN"), strings.Contains(code, "THROTTL"):
+	case code == "FREQUENCY_FAIL", code == "BIZ.FREQUENCY", code == "ISV.BUSINESS_LIMIT_CONTROL", code == "LIMITEXCEEDED.SMSCODE":
 		return "frequency_limit"
 	case strings.Contains(code, "MOBILE"), strings.Contains(code, "PHONENUMBER"):
 		return "recipient"
@@ -203,8 +211,8 @@ func (a *Aliyun) schemeName() *string {
 func (a *Aliyun) Send(phone, outID string) error {
 	r, e := a.client.SendSmsVerifyCodeWithOptions(&sdk.SendSmsVerifyCodeRequest{
 		PhoneNumber: dara.String(phone[3:]), CountryCode: dara.String("86"), SchemeName: a.schemeName(), SignName: &a.config.Sign, TemplateCode: &a.config.Template,
-		TemplateParam: dara.String(`{"code":"##code##","min":"5"}`), CodeLength: dara.Int64(6), CodeType: dara.Int64(1), Interval: dara.Int64(60),
-		DuplicatePolicy: dara.Int64(1), ValidTime: dara.Int64(300), ReturnVerifyCode: dara.Bool(false), AutoRetry: dara.Int64(0), OutId: &outID,
+		TemplateParam: dara.String(`{"code":"##code##","min":"5"}`), CodeLength: dara.Int64(6), CodeType: dara.Int64(1),
+		ReturnVerifyCode: dara.Bool(false), AutoRetry: dara.Int64(0), OutId: &outID,
 	}, runtimeOptions())
 	if e != nil || r == nil || r.Body == nil {
 		return reportProviderFailure("send", "", "", nil, e)
@@ -222,5 +230,12 @@ func (a *Aliyun) Verify(phone, outID, code string) (bool, error) {
 	if !dara.BoolValue(r.Body.Success) || dara.StringValue(r.Body.Code) != "OK" || r.Body.Model == nil {
 		return false, reportProviderFailure("verify", dara.StringValue(r.Body.Code), dara.StringValue(r.Body.Message), nil, nil)
 	}
-	return dara.StringValue(r.Body.Model.VerifyResult) == "PASS", nil
+	switch dara.StringValue(r.Body.Model.VerifyResult) {
+	case "PASS":
+		return true, nil
+	case "UNKNOWN":
+		return false, nil
+	default:
+		return false, &providerFailure{reason: "provider_response"}
+	}
 }
