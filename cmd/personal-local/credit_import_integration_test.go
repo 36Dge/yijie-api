@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"testing"
 
 	accounts "github.com/36Dge/yijie-api/internal/contracts/personalaccounts"
@@ -188,4 +189,11 @@ func TestImportedLedgerCutover(t *testing.T) {
 	if e = dst.QueryRow(ctx, "SELECT count(*) FROM personal_conversation_sends").Scan(&sends); e != nil || sends != 1 {
 		t.Fatal("import created an executable send", e)
 	}
+	if os.Getenv("YIJIE_COMPATIBLE_ACCOUNT_READER") == "true" {
+		var afterCutover accounts.SendAdmission
+		newIntent := accounts.SendIntent{ConversationRef: uuid.New(), IntentRevision: uuid.New(), HostInstanceId: host}
+		request(a, "POST", "/v1/me/conversation-sends", owner.TenantId, uuid.New(), newIntent, &afterCutover, 201)
+		verifyCompatibleAccountReader(t, dst, owner, afterCutover.SendId, balance(a, owner))
+	}
+
 }
