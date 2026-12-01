@@ -115,3 +115,59 @@ func TestSendBusinessDecisionAndReplay(t *testing.T) {
 		})
 	}
 }
+
+// Use ordinary form retries and actual clock deadlines in an isolated schema.
+// The provider is in-process, so none of these actions sends a mobile message.
+func TestPersonalSmsCorrectionAndResend(t *testing.T) {
+	ctx := context.Background()
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	const first, second = "+8610000000000", "+8610000000001"
+	config := Config{IndexKey: key, Campaign: uuid.New(), Limit: 3}
+	for _, number := range []string{first, second} {
+		config.Allowed = append(config.Allowed, hex.EncodeToString(config.key(number)))
+	}
+	provider := &localProvider{}
+	service := Service{DB: personaltest.Pool(t), Config: config, Provider: provider}
+	request := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), Phone: first, AttemptExpiresAt: time.Now().Add(3 * time.Minute)}
+	initial, err := service.Send(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := wire.SmsProof{AttemptId: request.AttemptId, Code: "001235"}
+	if _, err = service.Verify(ctx, initial.ChallengeId, proof); !errors.Is(err, ErrExpired) {
+		t.Fatal("an ordinary mistyped code was accepted", err)
+	}
+	request.SendIntentId = uuid.New()
+	if _, err = service.Send(ctx, request); !errors.Is(err, ErrRate) || provider.sends != 1 {
+		t.Fatal("a second click before the cooldown dispatched another message", err)
+	}
+	short := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), Phone: second, AttemptExpiresAt: time.Now().Add(2 * time.Second)}
+	expiring, err := service.Send(ctx, short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(expiring.ExpiresAt) + 30*time.Millisecond)
+	otherProof := wire.SmsProof{AttemptId: short.AttemptId, Code: "001234"}
+	if _, err = service.Verify(ctx, expiring.ChallengeId, otherProof); !errors.Is(err, ErrExpired) {
+		t.Fatal("an expired form allowed verification", err)
+	}
+	time.Sleep(time.Until(initial.ResendAt) + 30*time.Millisecond)
+	replacement, err := service.Send(ctx, request)
+	if err != nil || replacement.ChallengeId == initial.ChallengeId {
+		t.Fatal("resend did not create a fresh challenge", err)
+	}
+	proof.Code = "001234"
+	if _, err = service.Verify(ctx, initial.ChallengeId, proof); !errors.Is(err, ErrExpired) {
+		t.Fatal("the prior challenge was usable after a successful resend", err)
+	}
+	if subject, err := service.Verify(ctx, replacement.ChallengeId, proof); err != nil || subject == uuid.Nil {
+		t.Fatal("corrected code did not complete the current challenge", err)
+	}
+	var users int
+	if err := service.DB.QueryRow(ctx, "SELECT count(*) FROM personal_workspaces").Scan(&users); err != nil || users != 0 {
+		t.Fatal("the SMS service created a business workspace", err)
+	}
+}

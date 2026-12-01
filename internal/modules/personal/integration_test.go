@@ -21,6 +21,34 @@ import (
 
 func digest(s string) string { v := sha256.Sum256([]byte(s)); return hex.EncodeToString(v[:]) }
 
+func TestPersonalReopenHonorsSuspendedMemberships(t *testing.T) {
+	ctx := context.Background()
+	store := personal.Store{DB: personaltest.Pool(t)}
+	for _, update := range []string{
+		"UPDATE users SET status='suspended' WHERE id=$1",
+		"UPDATE tenant_memberships SET status='suspended' WHERE user_id=$1",
+		"UPDATE tenants SET status='suspended' WHERE id=(SELECT tenant_id FROM personal_workspaces WHERE user_id=$1)",
+	} {
+		id := authn.Identity{Issuer: "urn:yijie:component-test", Subject: uuid.NewString()}
+		ws, created, err := store.Open(ctx, id)
+		if err != nil || !created {
+			t.Fatal("initial opening failed", err)
+		}
+		if _, err = store.DB.Exec(ctx, update, ws.UserId); err != nil {
+			t.Fatal(err)
+		}
+		if _, again, err := store.Open(ctx, id); !errors.Is(err, personal.ErrDenied) || again {
+			t.Fatal("a suspended account scope was reopened", err)
+		}
+		var awards, workspaces int
+		err = store.DB.QueryRow(ctx, `SELECT count(*),count(p.posting_key) FROM personal_workspaces w
+		    JOIN demo_credit_postings p ON p.scope=w.credit_scope AND p.posting_key='signup_award' WHERE w.user_id=$1`, ws.UserId).Scan(&workspaces, &awards)
+		if err != nil || workspaces != 1 || awards != 1 {
+			t.Fatal("suspension changed opening records", err)
+		}
+	}
+}
+
 func TestPersonalWorkspaceAndAdmission(t *testing.T) {
 	ctx := context.Background()
 	store := personal.Store{DB: personaltest.Pool(t)}
