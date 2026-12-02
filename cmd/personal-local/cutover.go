@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"time"
 
 	web "github.com/36Dge/yijie-api/internal/contracts/builtinweb"
@@ -21,6 +22,7 @@ import (
 	pl "github.com/36Dge/yijie-api/internal/platform/personallocal"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var cutoverFiles = []string{"binding.json", "experts.json", "native-assets.json", "preferences.json", "skills.json", "workflows.json"}
@@ -78,12 +80,46 @@ func existingStamp(dir, name string, expected any) error {
 	return nil
 }
 func recordOnce(dir, name string, expected any) error {
+	// A directory lock and same-directory rename give readers a complete, single-link
+	// receipt, including when a publisher stops between writing and recording it.
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	if _, e := os.Lstat(filepath.Join(dir, name)); e == nil {
-		return existingStamp(dir, name, expected)
+		if err = existingStamp(dir, name, expected); err != nil {
+			return err
+		}
+		return d.Sync()
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
-	return writeReceipt(dir, name, expected)
+	data, err := json.Marshal(expected)
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, ".receipt-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if _, err = temp.Write(data); err == nil {
+		err = temp.Sync()
+	}
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(temp.Name(), filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	return d.Sync()
 }
 func validateAssetReceipt(raw []byte, stamp cutoverStamp, files map[string][]byte) error {
 	var receipt struct {
@@ -145,6 +181,65 @@ func validateAssetReceipt(raw []byte, stamp cutoverStamp, files map[string][]byt
 	return nil
 }
 
+func waitForSourceRetirement(ctx context.Context, dir string, stamp cutoverStamp) error {
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		_, staged := os.Stat(filepath.Join(dir, "staged.json"))
+		_, retired := os.Stat(filepath.Join(dir, "source-retired.json"))
+		if staged == nil && retired == nil {
+			break
+		}
+		if staged != nil && !errors.Is(staged, os.ErrNotExist) {
+			return staged
+		}
+		if retired != nil && !errors.Is(retired, os.ErrNotExist) {
+			return retired
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	if err := existingStamp(dir, "staged.json", stamp); err != nil {
+		return err
+	}
+	if err := existingStamp(dir, "source-retired.json", map[string]any{"run": stamp.Run, "retired": true}); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// The publication transaction precedes its filesystem acknowledgement. If it
+// already committed, recover the original amounts even after a later expense.
+func restorePublishedReceipt(ctx context.Context, pool *pgxpool.Pool, dir string, stamp cutoverStamp, binding cutoverBinding) (bool, error) {
+	var before, net, revision, posted, sum int64
+	var native json.RawMessage
+	err := pool.QueryRow(ctx, `SELECT i.target_before,i.source_net,i.published_revision,p.delta,
+        (SELECT sum(delta) FROM demo_credit_postings WHERE scope=i.target_scope AND revision<=i.published_revision),
+        c.component_receipt FROM personal_daily_cutovers c
+        JOIN personal_credit_imports i USING(source_scope,source_key,user_id,tenant_id)
+        JOIN demo_credit_postings p ON p.scope=i.target_scope AND p.revision=i.published_revision
+        WHERE c.run=$1 AND c.manifest=$2 AND c.user_id=$3 AND c.tenant_id=$4 AND c.source_key=decode($5,'hex') AND c.stage='published'`,
+		stamp.Run, stamp.Manifest, stamp.User, stamp.Tenant, binding.Source).Scan(&before, &net, &revision, &posted, &sum, &native)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if net != posted || before+net != sum {
+		return false, personal.ErrConflict
+	}
+	if err = existingStamp(dir, "native-ready.json", native); err != nil {
+		return false, err
+	}
+	proof := map[string]any{"run": stamp.Run, "manifest": stamp.Manifest, "before": before, "delta": net, "after": sum, "revision": revision}
+	return true, recordOnce(dir, "published.json", proof)
+}
+
 func realCutover(ctx context.Context, env pl.Environment, action, rawRun string) error {
 	run, err := uuid.Parse(rawRun)
 	if err != nil || run == uuid.Nil || run.String() != rawRun {
@@ -180,6 +275,14 @@ func realCutover(ctx context.Context, env pl.Environment, action, rawRun string)
   WHERE i.issuer=$1 AND i.subject=$2`, receiver.Issuer, receiver.Subject).Scan(&who.UserId, &who.TenantId)
 	if err != nil || who.UserId != binding.User || who.TenantId != binding.Tenant {
 		return personal.ErrDenied
+	}
+	if action == "publish-cutover" {
+		if err = waitForSourceRetirement(ctx, dir, stamp); err != nil {
+			return err
+		}
+		if found, e := restorePublishedReceipt(ctx, pool, dir, stamp, binding); found || e != nil {
+			return e
+		}
 	}
 	src, scope, err := dailyCreditSource(ctx)
 	if err != nil {
