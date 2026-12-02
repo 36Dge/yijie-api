@@ -42,8 +42,13 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 	}
 	dispatch := false
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		used, now, e := lockBudget(ctx, tx, s.Config)
-		if e != nil {
+		// Serialize only retries of the same intent. Independent send decisions
+		// belong to the provider, including concurrent requests for one number.
+		if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 179))", in.SendIntentId.String()); e != nil {
+			return e
+		}
+		var now time.Time
+		if e := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); e != nil {
 			return e
 		}
 		if !in.AttemptExpiresAt.After(now) || in.AttemptExpiresAt.After(now.Add(6*time.Minute)) {
@@ -56,7 +61,7 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 		var previousKey []byte
 		var phase string
 		var issue *string
-		e = tx.QueryRow(ctx, "SELECT id,attempt_id,phone_key,phase,send_issue,expires_at,resend_at FROM personal_sms_challenges WHERE intent_id=$1", in.SendIntentId).Scan(&out.ChallengeId, &previousAttempt, &previousKey, &phase, &issue, &out.ExpiresAt, &out.ResendAt)
+		e := tx.QueryRow(ctx, "SELECT id,attempt_id,phone_key,phase,send_issue,expires_at,resend_at FROM personal_sms_challenges WHERE intent_id=$1", in.SendIntentId).Scan(&out.ChallengeId, &previousAttempt, &previousKey, &phase, &issue, &out.ExpiresAt, &out.ResendAt)
 		if e == nil {
 			if previousAttempt != in.AttemptId || !bytes.Equal(previousKey, key) {
 				return ErrExpired
@@ -78,16 +83,6 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 		if !errors.Is(e, pgx.ErrNoRows) {
 			return e
 		}
-		remaining := s.Config.Limit - used
-		if s.OpenRegistration {
-			remaining, e = remainingInPeriod(ctx, tx, s.Config, used, now.UTC().Format("2006-01"), false)
-			if e != nil {
-				return e
-			}
-		}
-		if remaining <= 0 {
-			return ErrBudget
-		}
 		if s.RehearsalBudget != nil {
 			if e = s.RehearsalBudget.reserve(in.SendIntentId); e != nil {
 				return e
@@ -101,7 +96,8 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 		if _, e = tx.Exec(ctx, `INSERT INTO personal_sms_challenges(id,attempt_id,intent_id,phone_key,phase,expires_at,resend_at,phone_box) VALUES($1,$2,$3,$4,'sending',$5,$6,$7)`, out.ChallengeId, in.AttemptId, in.SendIntentId, key, out.ExpiresAt, out.ResendAt, box); e != nil {
 			return e
 		}
-		if _, e = tx.Exec(ctx, "UPDATE personal_sms_budgets SET used=used+1 WHERE campaign=$1", s.Config.Campaign); e != nil {
+		if _, e = tx.Exec(ctx, `INSERT INTO personal_sms_budgets(campaign,used) VALUES($1,1)
+            ON CONFLICT(campaign) DO UPDATE SET used=personal_sms_budgets.used+1`, s.Config.Campaign); e != nil {
 			return e
 		}
 		dispatch = true

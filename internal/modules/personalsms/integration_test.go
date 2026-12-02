@@ -61,11 +61,11 @@ func TestChallengeLifecycle(t *testing.T) {
 		t.Fatal("consumed code was reused", e)
 	}
 	in.SendIntentId = uuid.New()
-	if _, e = s.Send(ctx, in); !errors.Is(e, ErrRate) || p.sends != 1 {
-		t.Fatal("durable budget was not enforced", e)
+	if _, e = s.Send(ctx, in); e != nil || p.sends != 2 {
+		t.Fatal("independent intent did not reach provider", e)
 	}
 	var n int
-	if e = s.DB.QueryRow(ctx, "SELECT count(*) FROM personal_sms_challenges WHERE phone_box IS NOT NULL").Scan(&n); e != nil || n != 0 {
+	if e = s.DB.QueryRow(ctx, "SELECT count(*) FROM personal_sms_challenges WHERE phase='consumed' AND phone_box IS NOT NULL").Scan(&n); e != nil || n != 0 {
 		t.Fatal("expired phone material retained")
 	}
 }

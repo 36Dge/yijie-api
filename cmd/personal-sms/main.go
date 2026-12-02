@@ -21,11 +21,7 @@ func run() error {
 		return errors.New("SMS operator action required")
 	}
 	action := os.Args[1]
-	if action == "renew-budget" {
-		if len(os.Args) != 3 || len(os.Args[2]) != len("2006-01") {
-			return errors.New("renew-budget requires the current UTC month")
-		}
-	} else if action == "serve-ledger-rehearsal" {
+	if action == "serve-ledger-rehearsal" {
 		if len(os.Args) != 4 || (os.Args[3] != "0" && os.Args[3] != "1") {
 			return errors.New("rehearsal requires a run and an explicit dispatch allowance")
 		}
@@ -113,7 +109,7 @@ func run() error {
 	case "status", "authorize":
 		_, e := sms.Load()
 		return e
-	case "serve", "serve-open", "serve-ledger-rehearsal", "renew-budget":
+	case "serve", "serve-open", "serve-ledger-rehearsal":
 		env, e := pl.Load()
 		if e != nil {
 			return errors.New("personal environment unavailable")
@@ -132,16 +128,9 @@ func run() error {
 		if e = c.CheckIdentity(ctx, db); e != nil {
 			return e
 		}
-		if action == "renew-budget" {
-			return sms.PrepareBudget(ctx, db, c, os.Args[2])
-		}
 		open := action == "serve-open" || action == "serve-ledger-rehearsal"
-		if open {
-			if e = sms.PrepareBudget(ctx, db, c, ""); e != nil {
-				return e
-			}
-		} else if len(c.Allowed) != 2 || c.Limit > 100 {
-			return errors.New("restricted SMS configuration unavailable")
+		if !open && len(c.Allowed) != 2 {
+			return errors.New("restricted SMS recipients unavailable")
 		}
 		provider, e := sms.NewAliyun(c)
 		if e != nil {

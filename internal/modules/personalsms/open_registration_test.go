@@ -17,174 +17,73 @@ import (
 	"github.com/36Dge/yijie-api/internal/platform/authn"
 	"github.com/36Dge/yijie-api/internal/platform/personaltest"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func smsIntent(phone string) wire.SmsIntent {
 	return wire.SmsIntent{Phone: phone, AttemptId: uuid.New(), SendIntentId: uuid.New(), AttemptExpiresAt: time.Now().Add(4 * time.Minute)}
 }
 
-func TestOpenRegistrationBudgetContinuity(t *testing.T) {
+func TestOpenRegistrationAcrossHistoricalBudget(t *testing.T) {
 	ctx := context.Background()
 	db := personaltest.Pool(t)
 	config := Config{IndexKey: make([]byte, 32), Campaign: uuid.New(), Limit: 2}
 	if _, err := rand.Read(config.IndexKey); err != nil {
 		t.Fatal(err)
 	}
-	// Local-only provider and disposable test schema. These numbers are never dispatched.
-	const original = "+8610000000000"
-	config.Allowed = []string{hex.EncodeToString(config.key(original)), hex.EncodeToString(config.key("+8610000000001"))}
+	phone := "+8610000000000"
+	config.Allowed = []string{hex.EncodeToString(config.key(phone)), hex.EncodeToString(config.key("+8610000000001"))}
 	if err := config.CheckIdentity(ctx, db); err != nil {
 		t.Fatal(err)
 	}
+	// An installation with its old allocation entirely consumed.
+	if _, err := db.Exec(ctx, "INSERT INTO personal_sms_budgets(campaign,used) VALUES($1,2)", config.Campaign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO personal_sms_budget_periods(campaign,period_start,used_before,capacity)
+        VALUES($1,date_trunc('month',now())::date,0,2)`, config.Campaign); err != nil {
+		t.Fatal(err)
+	}
 	provider := &localProvider{}
-	service := Service{DB: db, Config: config, Provider: provider}
-	login := func(in wire.SmsIntent, challenge wire.SmsChallenge) uuid.UUID {
+	service := Service{DB: db, Config: config, Provider: provider, OpenRegistration: true}
+	login := func(in wire.SmsIntent) uuid.UUID {
 		t.Helper()
+		challenge, err := service.Send(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay, err := service.Send(ctx, in)
+		if err != nil || replay.ChallengeId != challenge.ChallengeId {
+			t.Fatal("intent replay", err)
+		}
 		subject, err := service.Verify(ctx, challenge.ChallengeId, wire.SmsProof{AttemptId: in.AttemptId, Code: "001234"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return subject
 	}
-	prior := smsIntent(original)
-	first, err := service.Send(ctx, prior)
-	if err != nil {
-		t.Fatal(err)
-	}
-	subject := login(prior, first)
+	original := login(smsIntent(phone))
 	store := personal.Store{DB: db}
-	identity := authn.Identity{Issuer: "test-local-sms", Subject: subject.String()}
-	before, created, err := store.Open(ctx, identity)
+	identity := authn.Identity{Issuer: "test-local-sms", Subject: original.String()}
+	first, created, err := store.Open(ctx, identity)
 	if err != nil || !created {
-		t.Fatal("original workspace", err)
+		t.Fatal("workspace", err)
 	}
-	service.OpenRegistration = true
-	service.Config.Sign = "updated routing"
-	if err = service.Config.CheckIdentity(ctx, db); err != nil {
+	if next := login(smsIntent("+8610000000002")); next == original {
+		t.Fatal("different phone reused the subject")
+	}
+	if _, err := db.Exec(ctx, "UPDATE personal_sms_budget_periods SET period_start=(period_start-interval '1 month')::date WHERE campaign=$1", config.Campaign); err != nil {
 		t.Fatal(err)
 	}
-	if err = PrepareBudget(ctx, db, service.Config, ""); err != nil {
-		t.Fatal(err)
+	if login(smsIntent(phone)) != original {
+		t.Fatal("returning phone lost identity")
 	}
-
-	type result struct {
-		request   wire.SmsIntent
-		challenge wire.SmsChallenge
-		err       error
+	again, created, err := store.Open(ctx, identity)
+	if err != nil || created || again != first {
+		t.Fatal("returning owner lost workspace", err)
 	}
-	results := make(chan result, 2)
-	for _, phone := range []string{"+8610000000002", "+8610000000003"} {
-		go func(in wire.SmsIntent) {
-			challenge, err := service.Send(ctx, in)
-			results <- result{in, challenge, err}
-		}(smsIntent(phone))
-	}
-	var winner result
-	accepted, limited := 0, 0
-	for range 2 {
-		r := <-results
-		switch {
-		case r.err == nil:
-			winner = r
-			accepted++
-		case errors.Is(r.err, ErrRate):
-			limited++
-		default:
-			t.Fatal(r.err)
-		}
-	}
-	if accepted != 1 || limited != 1 || provider.sends != 2 {
-		t.Fatal("expected only the remaining reservation to be spent")
-	}
-	repeat, err := service.Send(ctx, winner.request)
-	if err != nil || repeat.ChallengeId != winner.challenge.ChallengeId || provider.sends != 2 {
-		t.Fatal("repeated intent at budget capacity", err)
-	}
-	if got := login(winner.request, winner.challenge); got == subject {
-		t.Fatal("independent phone resolved to the old subject")
-	}
-	var month string
-	if err = db.QueryRow(ctx, "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM')").Scan(&month); err != nil {
-		t.Fatal(err)
-	}
-	if err = PrepareBudget(ctx, db, service.Config, month); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = service.Send(ctx, smsIntent("+8610000000004")); !errors.Is(err, ErrRate) {
-		t.Fatal("renewing the same budget reset its usage", err)
-	}
-	service.Config.Limit = 3
-	if err = PrepareBudget(ctx, db, service.Config, month); err != nil {
-		t.Fatal(err)
-	}
-	revisit := smsIntent(original)
-	next, err := service.Send(ctx, revisit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := login(revisit, next); got != subject {
-		t.Fatal("verified legacy number changed its subject")
-	}
-	after, created, err := store.Open(ctx, identity)
-	if err != nil || created || before != after {
-		t.Fatal("returning owner did not recover the original workspace", err)
-	}
-	var awards, used int
-	if err = db.QueryRow(ctx, "SELECT count(*) FROM demo_credit_postings WHERE posting_key='signup_award' AND delta=3000").Scan(&awards); err != nil {
-		t.Fatal(err)
-	}
-	if err = db.QueryRow(ctx, "SELECT used FROM personal_sms_budgets WHERE campaign=$1", config.Campaign).Scan(&used); err != nil {
-		t.Fatal(err)
-	}
-	if awards != 1 || used != 3 {
-		t.Fatal("unexpected award or lifetime usage")
-	}
-}
-
-func TestOpenRegistrationPeriodRenewal(t *testing.T) {
-	ctx := context.Background()
-	db := personaltest.Pool(t)
-	config := Config{IndexKey: make([]byte, 32), Campaign: uuid.New(), Limit: 1}
-	var month string
-	// Build the prior period with the same allocation function used by the operator.
-	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		used, now, err := lockBudget(ctx, tx, config)
-		if err != nil {
-			return err
-		}
-		now = now.UTC()
-		month = now.Format("2006-01")
-		previous := time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC).Format("2006-01")
-		if _, err = remainingInPeriod(ctx, tx, config, used, previous, true); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "UPDATE personal_sms_budgets SET used=used+1 WHERE campaign=$1", config.Campaign)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider := &localProvider{}
-	service := Service{DB: db, Config: config, Provider: provider, OpenRegistration: true}
-	in := smsIntent("+8610000000000")
-	if err = PrepareBudget(ctx, db, config, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = service.Send(ctx, in); !errors.Is(err, ErrRate) {
-		t.Fatal("restart allocated a new period", err)
-	}
-	if err = PrepareBudget(ctx, db, config, month); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = service.Send(ctx, in); err != nil {
-		t.Fatal(err)
-	}
-	if err = PrepareBudget(ctx, db, config, month); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = service.Send(ctx, smsIntent("+8610000000001")); !errors.Is(err, ErrRate) || provider.sends != 1 {
-		t.Fatal("new period was funded twice", err)
+	var used int
+	if err := db.QueryRow(ctx, "SELECT used FROM personal_sms_budgets WHERE campaign=$1", config.Campaign).Scan(&used); err != nil || used != 5 || provider.sends != 3 {
+		t.Fatal("lifetime counter differs", used, err)
 	}
 }
 

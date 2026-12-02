@@ -29,14 +29,13 @@ type Config struct {
 	Scheme   string    `json:"scheme"`
 	Sign     string    `json:"sign"`
 	Template string    `json:"template"`
-	Limit    int       `json:"limit"`
+	Limit    int       `json:"limit,omitempty"` // Read older Keychain records; no spending policy.
 	Campaign uuid.UUID `json:"campaign"`
 	IndexKey []byte    `json:"index_key"`
 	Allowed  []string  `json:"allowed"`
 }
 type formValues struct {
 	ID, Secret, Scheme, Sign, Template, A, B string
-	Limit                                    int
 }
 
 func normalizePhone(raw string) string {
@@ -70,7 +69,7 @@ func (c Config) aead() (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 func (c Config) validate() error {
-	if c.ID == "" || c.Secret == "" || len(c.ID) > 256 || len(c.Secret) > 256 || c.Sign == "" || len(c.Sign) > 256 || c.Template == "" || len(c.Template) > 64 || len([]rune(c.Scheme)) > 20 || c.Campaign == uuid.Nil || len(c.IndexKey) != 32 || c.Limit < 1 || c.Limit > 1_000_000 {
+	if c.ID == "" || c.Secret == "" || len(c.ID) > 256 || len(c.Secret) > 256 || c.Sign == "" || len(c.Sign) > 256 || c.Template == "" || len(c.Template) > 64 || len([]rune(c.Scheme)) > 20 || c.Campaign == uuid.Nil || len(c.IndexKey) != 32 {
 		return errors.New("invalid SMS configuration")
 	}
 	if len(c.Allowed) != 0 && (len(c.Allowed) != 2 || c.Allowed[0] == c.Allowed[1]) {
@@ -115,7 +114,7 @@ func Configure(openRegistration bool) error {
 	if e = json.Unmarshal(form, &input); e != nil {
 		return errors.New("invalid configuration form")
 	}
-	c := Config{ID: strings.TrimSpace(input.ID), Secret: strings.TrimSpace(input.Secret), Scheme: strings.TrimSpace(input.Scheme), Sign: strings.TrimSpace(input.Sign), Template: strings.TrimSpace(input.Template), Limit: input.Limit, Campaign: previous.Campaign, IndexKey: previous.IndexKey}
+	c := Config{ID: strings.TrimSpace(input.ID), Secret: strings.TrimSpace(input.Secret), Scheme: strings.TrimSpace(input.Scheme), Sign: strings.TrimSpace(input.Sign), Template: strings.TrimSpace(input.Template), Limit: previous.Limit, Campaign: previous.Campaign, IndexKey: previous.IndexKey}
 	if c.ID == "" && c.Secret == "" {
 		c.ID, c.Secret = previous.ID, previous.Secret
 	}
@@ -138,8 +137,8 @@ func Configure(openRegistration bool) error {
 	if e = c.validate(); e != nil {
 		return e
 	}
-	if !openRegistration && (len(c.Allowed) != 2 || c.Limit > 100) {
-		return errors.New("restricted setup requires two recipients and a limit of 1 to 100")
+	if !openRegistration && len(c.Allowed) != 2 {
+		return errors.New("restricted setup requires two recipients")
 	}
 	raw, e := json.Marshal(c)
 	if e != nil {

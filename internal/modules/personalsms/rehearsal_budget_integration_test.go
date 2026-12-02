@@ -18,9 +18,6 @@ func TestRehearsalDispatchAuthorization(t *testing.T) {
 	ctx := context.Background()
 	db := personaltest.Pool(t)
 	cfg := Config{Campaign: uuid.New(), Limit: 10, IndexKey: make([]byte, 32)}
-	if err := PrepareBudget(ctx, db, cfg, ""); err != nil {
-		t.Fatal(err)
-	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

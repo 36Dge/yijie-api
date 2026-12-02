@@ -62,7 +62,7 @@ func showForm(previous Config, openRegistration bool) ([]byte, error) {
 	var defaults *C.char
 	if previous.Campaign != uuid.Nil {
 		// The native form receives only editable routing metadata.
-		values, err := json.Marshal(map[string]any{"Scheme": previous.Scheme, "Sign": previous.Sign, "Template": previous.Template, "Limit": previous.Limit})
+		values, err := json.Marshal(map[string]any{"Scheme": previous.Scheme, "Sign": previous.Sign, "Template": previous.Template})
 		if err != nil {
 			return nil, err
 		}
