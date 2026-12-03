@@ -48,6 +48,13 @@ func lockAccount(ctx context.Context, tx pgx.Tx, user, tenant uuid.UUID, permiss
 }
 
 func (s Store) Admit(ctx context.Context, user, tenant, key uuid.UUID, in wire.SendIntent) (out wire.SendAdmission, created bool, err error) {
+	var title, model *string
+	if in.Display != nil {
+		if !validUsageDisplay(*in.Display) {
+			return out, false, ErrInvalid
+		}
+		title, model = &in.Display.TaskTitle, in.Display.Model
+	}
 	if key == uuid.Nil || in.ConversationRef == uuid.Nil || in.IntentRevision == uuid.Nil || in.HostInstanceId == uuid.Nil || in.TaskId != nil && *in.TaskId == uuid.Nil {
 		return out, false, ErrInvalid
 	}
@@ -115,9 +122,9 @@ func (s Store) Admit(ctx context.Context, user, tenant, key uuid.UUID, in wire.S
 			out.TaskId = *in.TaskId
 		}
 		e = tx.QueryRow(ctx, `INSERT INTO personal_conversation_sends
-   (user_id,tenant_id,operation_id,conversation_ref,intent_revision,host_instance_id,existing_task_id,task_id,state,deadline)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,'accepted',now()+interval '2 minutes') RETURNING id,state,deadline`,
-			user, tenant, key, in.ConversationRef, in.IntentRevision, in.HostInstanceId, in.TaskId, out.TaskId).Scan(&out.SendId, &out.State, &out.ClaimDeadline)
+   (user_id,tenant_id,operation_id,conversation_ref,intent_revision,host_instance_id,existing_task_id,task_id,state,deadline,usage_title,usage_model)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,'accepted',now()+interval '2 minutes',$9,$10) RETURNING id,state,deadline`,
+			user, tenant, key, in.ConversationRef, in.IntentRevision, in.HostInstanceId, in.TaskId, out.TaskId, title, model).Scan(&out.SendId, &out.State, &out.ClaimDeadline)
 		created = e == nil
 		return e
 	})

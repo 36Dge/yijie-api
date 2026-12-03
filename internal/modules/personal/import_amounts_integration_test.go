@@ -74,6 +74,18 @@ func TestImportedLedgerSignedBalances(t *testing.T) {
 			if e != nil || got.BalanceHundredths != tc.want || got.Revision != 3 {
 				t.Fatal("signed journal outcome", got, e)
 			}
+			page := usagePage(t, store, owner, "")
+			if page.Total != 2 || len(page.Items) != 2 {
+				t.Fatal("expected the account and sealed source debits exactly once", page.Total)
+			}
+			overview := accountOverview(t, store, owner)
+			if overview.BalanceHundredths != got.BalanceHundredths || overview.Revision != got.Revision || overview.DebitCount != page.Total ||
+				overview.LatestDatedDebit == nil || overview.LatestDatedDebit.PointsHundredths != page.Items[0].PointsHundredths {
+				t.Fatal("overview disagrees with the published account and imported debits", overview)
+			}
+			if prior := usagePage(t, store, owner, "revision=2"); prior.Total != 1 {
+				t.Fatal("a pre-publication snapshot included the imported book")
+			}
 			_, _, e = store.Admit(ctx, owner.UserId, owner.TenantId, uuid.New(), wire.SendIntent{ConversationRef: uuid.New(), IntentRevision: uuid.New(), HostInstanceId: uuid.New()})
 			var low personal.Insufficient
 			if tc.want <= 0 && !errors.As(e, &low) || tc.want > 0 && e != nil {

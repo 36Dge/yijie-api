@@ -1,10 +1,10 @@
 {
-  "version": "0.3.0",
+  "version": "0.5.0",
   "repository": "yijie-contracts",
-  "commit": "79f8651c71da6edddadc5428e840198c37b4c415",
+  "commit": "b9ada312e80dc426e2a3727c3209b8741992d2a0",
   "files": {
-    "openapi/public/personal-accounts.yaml": "63a0d3f35d1d7fe9b802c9738cde53bc830f40de6d4c2a4941190ab5d85feee0",
-    "internal/contracts/personalaccounts/types.gen.go": "c14d68b47771f510851eefcb7805475fea5471b31cd1c8a1d4c9f1644046650f",
+    "openapi/public/personal-accounts.yaml": "df8d75f6a8c16ff8ecd42fb4780de9e727443935213dc33565aad64505f1a41d",
+    "internal/contracts/personalaccounts/types.gen.go": "3abec1db935069319b3e0369592570339dd8d9090ebd00b3e1127a46fab432c8",
     "openapi/internal/personal-execution.yaml": "e992dd786c9c30e2ff651a5cde9d83feb2cf4becccb4d2caf6ff8a650e55a72b",
     "openapi/turn-credits/turn-credits.yaml": "2c205c47061a8eae4b9de4d266ea90c6cead01375fec696407624a58f13c9146",
     "internal/contracts/personalexecution/types.gen.go": "e9fe5e31dba19429cb0e06259e10e7a548a97b8621dbcdbad17ea44397ca7737",

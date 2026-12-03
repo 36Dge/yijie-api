@@ -113,7 +113,13 @@ func (s Store) Observe(ctx context.Context, id, host uuid.UUID, in wire.Dispatch
 				return ErrConflict
 			}
 		}
-		_, e = tx.Exec(ctx, `UPDATE personal_conversation_sends SET state=$2,thread_id=COALESCE(thread_id,$3),turn_id=COALESCE(turn_id,$4) WHERE id=$1`, id, in.Outcome, in.ThreadId, in.TurnId)
+		var root *uuid.UUID
+		if in.ThreadId != nil && in.TurnId != nil {
+			value := creditRoot(*in.ThreadId, *in.TurnId)
+			root = &value
+		}
+		_, e = tx.Exec(ctx, `UPDATE personal_conversation_sends SET state=$2,thread_id=COALESCE(thread_id,$3),
+			turn_id=COALESCE(turn_id,$4),credit_root=COALESCE(credit_root,$5) WHERE id=$1`, id, in.Outcome, in.ThreadId, in.TurnId, root)
 		return e
 	})
 }

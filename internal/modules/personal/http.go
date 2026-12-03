@@ -107,6 +107,10 @@ func (a API) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /v1/me/conversation-sends", a.scoped(a.admit))
 	m.HandleFunc("GET /v1/me/conversation-sends/{send_id}", a.scoped(a.send))
 	m.HandleFunc("GET /v1/me/credits", a.scoped(a.credits))
+	m.HandleFunc("GET /v1/me/credits/overview", a.scoped(a.creditOverview))
+	m.HandleFunc("POST /v1/me/credits/claims", a.scoped(a.claimCredits))
+	m.HandleFunc("GET /v1/me/credits/usage", a.scoped(a.creditUsage))
+	m.HandleFunc("PUT /v1/me/credits/usage-labels", a.scoped(a.fillUsageLabels))
 	m.HandleFunc("GET /v1/me/credits/postings", a.scoped(a.postings))
 	m.HandleFunc("GET /v1/me/credits/postings/{posting_id}/lines", a.scoped(a.postingLines))
 }
