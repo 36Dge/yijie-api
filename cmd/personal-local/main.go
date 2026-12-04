@@ -201,6 +201,10 @@ func run() (returnErr error) {
 		}
 		endpoints = append(endpoints, web)
 	}
+	if mode == "serve" {
+		stopCredits := startWebCreditReconciliation(ctx, store)
+		defer stopCredits()
+	}
 	return pl.Serve(ctx, endpoints...)
 }
 func main() {

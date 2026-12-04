@@ -1,6 +1,12 @@
 package main
 
 import (
+	"context"
+	"log"
+	"net/http"
+	"path/filepath"
+	"time"
+
 	"github.com/36Dge/yijie-api/internal/app"
 	"github.com/36Dge/yijie-api/internal/interfaces/publicapi"
 	authapp "github.com/36Dge/yijie-api/internal/modules/authorization/application"
@@ -12,8 +18,6 @@ import (
 	tenantpg "github.com/36Dge/yijie-api/internal/modules/tenancy/infrastructure/postgres"
 	pl "github.com/36Dge/yijie-api/internal/platform/personallocal"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"net/http"
-	"path/filepath"
 )
 
 func mountPersonalWeb(mux *http.ServeMux, pool *pgxpool.Pool, verifier personal.Verifier, home string) (pl.Endpoint, error) {
@@ -29,4 +33,28 @@ func mountPersonalWeb(mux *http.ServeMux, pool *pgxpool.Pool, verifier personal.
 	}
 	public.Register(mux)
 	return pl.Endpoint{Port: "19450", TLS: private.TLSConfig, Handler: private.Handler}, nil
+}
+
+func startWebCreditReconciliation(parent context.Context, store personal.Store) func() {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(2 * time.Second)
+		defer tick.Stop()
+		for {
+			if err := store.ReconcileWebCredits(ctx); err != nil && ctx.Err() == nil {
+				log.Print("personal-local: web credit reconciliation will retry")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
