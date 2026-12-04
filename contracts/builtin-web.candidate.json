@@ -51,7 +51,7 @@
     },
     {
       "path": "compatibility/runtime-tool-search/source.lock.json",
-      "sha256": "09a319927e094848a86836985974a85ee10646e39900ff0300c3f0545d6b94f0"
+      "sha256": "9b806afbd4e83993a3fa1b4fffb37365cf17143864fe979cb24e7b36a90051f5"
     },
     {
       "path": "scripts/builtin-web-source.mjs",
