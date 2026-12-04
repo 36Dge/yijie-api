@@ -7,7 +7,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
@@ -32,32 +31,15 @@ type Config struct {
 	Limit    int       `json:"limit,omitempty"` // Read older Keychain records; no spending policy.
 	Campaign uuid.UUID `json:"campaign"`
 	IndexKey []byte    `json:"index_key"`
-	Allowed  []string  `json:"allowed"`
 }
 type formValues struct {
-	ID, Secret, Scheme, Sign, Template, A, B string
+	ID, Secret, Scheme, Sign, Template string
 }
 
-func normalizePhone(raw string) string {
-	s := strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(raw))
-	if !strings.HasPrefix(s, "+") {
-		s = "+86" + s
-	}
-	return s
-}
 func (c Config) key(phone string) []byte {
 	m := hmac.New(sha256.New, c.IndexKey)
 	m.Write([]byte("yijie-sms-index-v1\x00" + phone))
 	return m.Sum(nil)
-}
-func (c Config) allowed(key []byte) bool {
-	for _, s := range c.Allowed {
-		raw, e := hex.DecodeString(s)
-		if e == nil && hmac.Equal(raw, key) {
-			return true
-		}
-	}
-	return false
 }
 func (c Config) aead() (cipher.AEAD, error) {
 	h := hmac.New(sha256.New, c.IndexKey)
@@ -72,15 +54,6 @@ func (c Config) validate() error {
 	if c.ID == "" || c.Secret == "" || len(c.ID) > 256 || len(c.Secret) > 256 || c.Sign == "" || len(c.Sign) > 256 || c.Template == "" || len(c.Template) > 64 || len([]rune(c.Scheme)) > 20 || c.Campaign == uuid.Nil || len(c.IndexKey) != 32 {
 		return errors.New("invalid SMS configuration")
 	}
-	if len(c.Allowed) != 0 && (len(c.Allowed) != 2 || c.Allowed[0] == c.Allowed[1]) {
-		return errors.New("invalid recipient binding")
-	}
-	for _, k := range c.Allowed {
-		b, e := hex.DecodeString(k)
-		if e != nil || len(b) != 32 {
-			return errors.New("invalid recipient binding")
-		}
-	}
 	return nil
 }
 func Load() (Config, error) {
@@ -89,15 +62,23 @@ func Load() (Config, error) {
 		return Config{}, e
 	}
 	defer clear(raw)
-	var c Config
+	return decodeConfig(raw)
+}
+
+func decodeConfig(raw []byte) (Config, error) {
+	var stored struct {
+		Config
+		// Old Keychain records also contained recipient hashes. Read them only for format compatibility.
+		LegacyRecipients []string `json:"allowed"`
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&c) != nil || c.validate() != nil {
+	if dec.Decode(&stored) != nil || stored.Config.validate() != nil {
 		return Config{}, ErrSecureStore
 	}
-	return c, nil
+	return stored.Config, nil
 }
-func Configure(openRegistration bool) error {
+func Configure() error {
 	if e := Probe(); e != nil {
 		return e
 	}
@@ -105,7 +86,7 @@ func Configure(openRegistration bool) error {
 	if e != nil && !errors.Is(e, ErrUnconfigured) {
 		return e
 	}
-	form, e := showForm(previous, openRegistration)
+	form, e := showForm(previous)
 	if e != nil {
 		return e
 	}
@@ -114,31 +95,9 @@ func Configure(openRegistration bool) error {
 	if e = json.Unmarshal(form, &input); e != nil {
 		return errors.New("invalid configuration form")
 	}
-	c := Config{ID: strings.TrimSpace(input.ID), Secret: strings.TrimSpace(input.Secret), Scheme: strings.TrimSpace(input.Scheme), Sign: strings.TrimSpace(input.Sign), Template: strings.TrimSpace(input.Template), Limit: previous.Limit, Campaign: previous.Campaign, IndexKey: previous.IndexKey}
-	if c.ID == "" && c.Secret == "" {
-		c.ID, c.Secret = previous.ID, previous.Secret
-	}
-	if c.IndexKey == nil {
-		c.IndexKey = make([]byte, 32)
-		if _, e = rand.Read(c.IndexKey); e != nil {
-			return ErrSecureStore
-		}
-		c.Campaign = uuid.New()
-	}
-	if openRegistration || input.A == "" && input.B == "" {
-		c.Allowed = previous.Allowed
-	} else {
-		a, b := normalizePhone(input.A), normalizePhone(input.B)
-		if !phonePattern.MatchString(a) || !phonePattern.MatchString(b) || a == b {
-			return errors.New("two distinct mainland phone numbers are required")
-		}
-		c.Allowed = []string{hex.EncodeToString(c.key(a)), hex.EncodeToString(c.key(b))}
-	}
-	if e = c.validate(); e != nil {
+	c, e := input.config(previous)
+	if e != nil {
 		return e
-	}
-	if !openRegistration && len(c.Allowed) != 2 {
-		return errors.New("restricted setup requires two recipients")
 	}
 	raw, e := json.Marshal(c)
 	if e != nil {
@@ -146,4 +105,25 @@ func Configure(openRegistration bool) error {
 	}
 	defer clear(raw)
 	return keychainSave(raw)
+}
+
+func (input formValues) config(c Config) (Config, error) {
+	id, secret := strings.TrimSpace(input.ID), strings.TrimSpace(input.Secret)
+	if id != "" || secret != "" {
+		c.ID, c.Secret = id, secret
+	}
+	c.Scheme = strings.TrimSpace(input.Scheme)
+	c.Sign = strings.TrimSpace(input.Sign)
+	c.Template = strings.TrimSpace(input.Template)
+	if c.IndexKey == nil {
+		c.IndexKey = make([]byte, 32)
+		if _, err := rand.Read(c.IndexKey); err != nil {
+			return Config{}, ErrSecureStore
+		}
+		c.Campaign = uuid.New()
+	}
+	if err := c.validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
 }

@@ -21,11 +21,10 @@ var (
 )
 
 type Service struct {
-	DB               *pgxpool.Pool
-	Config           Config
-	Provider         Provider
-	OpenRegistration bool
-	RehearsalBudget  *RehearsalBudget
+	DB              *pgxpool.Pool
+	Config          Config
+	Provider        Provider
+	RehearsalBudget *RehearsalBudget
 }
 
 func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChallenge, err error) {
@@ -33,9 +32,6 @@ func (s Service) Send(ctx context.Context, in wire.SmsIntent) (out wire.SmsChall
 		return out, ErrInvalid
 	}
 	key := s.Config.key(in.Phone)
-	if !s.OpenRegistration && !s.Config.allowed(key) {
-		return out, ErrExpired
-	}
 	cipher, e := s.Config.aead()
 	if e != nil {
 		return out, e
@@ -145,13 +141,7 @@ func (s Service) Verify(ctx context.Context, id uuid.UUID, in wire.SmsProof) (su
 		if errors.Is(e, pgx.ErrNoRows) {
 			return ErrExpired
 		}
-		if e != nil {
-			return e
-		}
-		if !s.OpenRegistration && !s.Config.allowed(key) {
-			return ErrExpired
-		}
-		return nil
+		return e
 	})
 	if err != nil {
 		return uuid.Nil, err

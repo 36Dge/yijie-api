@@ -69,34 +69,27 @@ int yj178_save(void *p,size_t n) { @autoreleasepool {
     key[(__bridge id)kSecValueData]=data;
     return SecItemAdd((__bridge CFDictionaryRef)key,NULL);
 } }
-int yj178_form(const char *routing,int openRegistration,unsigned char **out,size_t *n) { @autoreleasepool {
+int yj178_form(const char *routing,unsigned char **out,size_t *n) { @autoreleasepool {
     if (![NSThread isMainThread]) return errSecParam;
     NSApplication *app=[NSApplication sharedApplication];
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory]; [app activateIgnoringOtherApps:YES];
     NSAlert *alert=[[[NSAlert alloc] init] autorelease]; alert.messageText=@"配置易界本地短信验证";
-    alert.informativeText=@"凭据保存在此 Mac 登录钥匙串的易界短信专属条目中，以后启动时自动读取。保存配置不发短信。实际发码仅限下列两个授权号码。";
+    alert.informativeText=@"用户使用 +86 手机号接收验证码。短信发送、频控和验证由供应商处理。密钥保存在本机钥匙串。";
     NSDictionary *defaults=nil;
     if (routing) {
         NSData *data=[[NSString stringWithUTF8String:routing] dataUsingEncoding:NSUTF8StringEncoding];
         defaults=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         if (![defaults isKindOfClass:NSDictionary.class]) return errSecParam;
-        alert.informativeText=@"可单独修改签名、模板或方案。原密钥与两位授权接收人已保存，各组留空即可沿用。已使用的发码次数继续累计。";
     }
-    if (openRegistration)
-        alert.informativeText=@"用户使用 +86 手机号接收验证码。短信发送、频控和验证由供应商处理。密钥保存在本机钥匙串。";
     [alert addButtonWithTitle:@"保存到钥匙串"];[alert addButtonWithTitle:@"取消"];
-    NSMutableArray *keys=[NSMutableArray arrayWithArray:@[@"ID",@"Secret",@"Scheme",@"Sign",@"Template"]];
-    NSMutableArray *labels=[NSMutableArray arrayWithArray:@[@"AccessKey ID",@"AccessKey Secret",@"短信方案（选填）",@"阿里云短信签名",@"验证码模板 CODE"]];
-    if (!openRegistration) {
-        [keys addObjectsFromArray:@[@"A",@"B"]];
-        [labels addObjectsFromArray:@[@"A 的 +86 手机号",@"B 的 +86 手机号"]];
-    }
+    NSArray *keys=@[@"ID",@"Secret",@"Scheme",@"Sign",@"Template"];
+    NSArray *labels=@[@"AccessKey ID",@"AccessKey Secret",@"短信方案（选填）",@"阿里云短信签名",@"验证码模板 CODE"];
     NSView *form=[[[NSView alloc] initWithFrame:NSMakeRect(0,0,450,32*keys.count+16)] autorelease];
     NSMutableArray *fields=[NSMutableArray array];
     for(NSUInteger i=0;i<keys.count;i++){
         CGFloat y=32*(keys.count-i-1)+16; NSTextField *label=[NSTextField labelWithString:labels[i]];
         label.frame=NSMakeRect(0,y,146,24);[form addSubview:label];
-        BOOL mask=[@[@"ID",@"Secret",@"A",@"B"] containsObject:keys[i]];
+        BOOL mask=[@[@"ID",@"Secret"] containsObject:keys[i]];
         NSTextField *field=mask ? [[[NSSecureTextField alloc] initWithFrame:NSMakeRect(150,y,298,25)] autorelease] : [[[NSTextField alloc] initWithFrame:NSMakeRect(150,y,298,25)] autorelease];
         field.accessibilityLabel=labels[i];
         if(i==2)field.placeholderString=@"留空使用阿里云默认方案";
@@ -112,7 +105,7 @@ int yj178_form(const char *routing,int openRegistration,unsigned char **out,size
         NSMutableDictionary *values=[NSMutableDictionary dictionary];BOOL valid=YES;
         for(NSUInteger i=0;i<keys.count;i++){
             NSString *value=[[(NSTextField *)fields[i] stringValue] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            BOOL reusable=defaults && [@[@"ID",@"Secret",@"A",@"B"] containsObject:keys[i]];
+            BOOL reusable=defaults && [@[@"ID",@"Secret"] containsObject:keys[i]];
             if(i!=2 && !reusable && value.length==0)valid=NO;
             values[keys[i]]=value;
         }
@@ -120,16 +113,6 @@ int yj178_form(const char *routing,int openRegistration,unsigned char **out,size
         if(([values[@"ID"] length]==0)!=([values[@"Secret"] length]==0)){
             alert.informativeText=@"请同时填写 AccessKey ID 和 Secret，或同时留空以沿用原密钥。";continue;
         }
-        BOOL reuseRecipients=openRegistration || (defaults && ![values[@"A"] length] && ![values[@"B"] length]);
-        NSMutableSet *recipients=[NSMutableSet set];
-        for(NSString *key in (reuseRecipients ? @[] : @[@"A",@"B"])) {
-            NSString *phone=[values[key] stringByReplacingOccurrencesOfString:@" " withString:@""];
-            phone=[phone stringByReplacingOccurrencesOfString:@"-" withString:@""];
-            if([phone hasPrefix:@"+86"])phone=[phone substringFromIndex:3];
-            if([phone rangeOfString:@"^1[0-9]{10}$" options:NSRegularExpressionSearch].location==NSNotFound)valid=NO;
-            [recipients addObject:phone];
-        }
-        if(!valid||(!reuseRecipients && recipients.count!=2)){alert.informativeText=@"请输入两个不同的大陆手机号，每个号码为 11 位，可带 +86。修改配置时也可同时留空以沿用原号码。";continue;}
         if([values[@"Scheme"] length]>20){alert.informativeText=@"短信方案名称最长 20 个字符，也可留空使用默认方案。";continue;}
         NSData *body=[NSJSONSerialization dataWithJSONObject:values options:0 error:NULL];
         for(NSTextField *field in fields)field.stringValue=@"";

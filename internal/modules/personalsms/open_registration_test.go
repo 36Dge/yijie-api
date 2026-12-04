@@ -4,14 +4,13 @@ package personalsms
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	accounts "github.com/36Dge/yijie-api/internal/contracts/personalaccounts"
 	wire "github.com/36Dge/yijie-api/internal/contracts/personalsms"
 	"github.com/36Dge/yijie-api/internal/modules/personal"
 	"github.com/36Dge/yijie-api/internal/platform/authn"
@@ -26,14 +25,37 @@ func smsIntent(phone string) wire.SmsIntent {
 func TestOpenRegistrationAcrossHistoricalBudget(t *testing.T) {
 	ctx := context.Background()
 	db := personaltest.Pool(t)
-	config := Config{IndexKey: make([]byte, 32), Campaign: uuid.New(), Limit: 2}
-	if _, err := rand.Read(config.IndexKey); err != nil {
+	config, err := decodeConfig([]byte(legacyConfigJSON))
+	if err != nil {
 		t.Fatal(err)
 	}
-	phone := "+8610000000000"
-	config.Allowed = []string{hex.EncodeToString(config.key(phone)), hex.EncodeToString(config.key("+8610000000001"))}
 	if err := config.CheckIdentity(ctx, db); err != nil {
 		t.Fatal(err)
+	}
+	store := personal.Store{DB: db}
+	openWorkspace := func(subject uuid.UUID) (accounts.PersonalWorkspace, bool, error) {
+		return store.Open(ctx, authn.Identity{Issuer: "test-local-sms", Subject: subject.String()})
+	}
+	legacyAccounts := []struct {
+		phone, storedKey string
+		subject          uuid.UUID
+		workspace        accounts.PersonalWorkspace
+	}{
+		{phone: "+8610000000000", storedKey: legacyPhoneKeyA},
+		{phone: "+8610000000001", storedKey: legacyPhoneKeyB},
+	}
+	for i := range legacyAccounts {
+		account := &legacyAccounts[i]
+		err := db.QueryRow(ctx, `INSERT INTO personal_phone_subjects(phone_key)
+			VALUES(decode($1, 'hex')) RETURNING subject`, account.storedKey).Scan(&account.subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var created bool
+		account.workspace, created, err = openWorkspace(account.subject)
+		if err != nil || !created {
+			t.Fatal("prepare existing workspace", err)
+		}
 	}
 	// An installation with its old allocation entirely consumed.
 	if _, err := db.Exec(ctx, "INSERT INTO personal_sms_budgets(campaign,used) VALUES($1,2)", config.Campaign); err != nil {
@@ -44,7 +66,7 @@ func TestOpenRegistrationAcrossHistoricalBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &localProvider{}
-	service := Service{DB: db, Config: config, Provider: provider, OpenRegistration: true}
+	service := Service{DB: db, Config: config, Provider: provider}
 	login := func(in wire.SmsIntent) uuid.UUID {
 		t.Helper()
 		challenge, err := service.Send(ctx, in)
@@ -61,25 +83,25 @@ func TestOpenRegistrationAcrossHistoricalBudget(t *testing.T) {
 		}
 		return subject
 	}
-	original := login(smsIntent(phone))
-	store := personal.Store{DB: db}
-	identity := authn.Identity{Issuer: "test-local-sms", Subject: original.String()}
-	first, created, err := store.Open(ctx, identity)
+	newWorkspace, created, err := openWorkspace(login(smsIntent("+8610000000002")))
 	if err != nil || !created {
-		t.Fatal("workspace", err)
-	}
-	if next := login(smsIntent("+8610000000002")); next == original {
-		t.Fatal("different phone reused the subject")
+		t.Fatal("new number did not open a new workspace", err)
 	}
 	if _, err := db.Exec(ctx, "UPDATE personal_sms_budget_periods SET period_start=(period_start-interval '1 month')::date WHERE campaign=$1", config.Campaign); err != nil {
 		t.Fatal(err)
 	}
-	if login(smsIntent(phone)) != original {
-		t.Fatal("returning phone lost identity")
-	}
-	again, created, err := store.Open(ctx, identity)
-	if err != nil || created || again != first {
-		t.Fatal("returning owner lost workspace", err)
+	for _, account := range legacyAccounts {
+		subject := login(smsIntent(account.phone))
+		if subject != account.subject {
+			t.Fatal("returning number lost its original identity")
+		}
+		workspace, created, err := openWorkspace(subject)
+		if err != nil || created || workspace != account.workspace {
+			t.Fatal("returning account did not reopen its original workspace", err)
+		}
+		if workspace.UserId == newWorkspace.UserId || workspace.TenantId == newWorkspace.TenantId {
+			t.Fatal("new number shares an existing account or workspace")
+		}
 	}
 	var used int
 	if err := db.QueryRow(ctx, "SELECT used FROM personal_sms_budgets WHERE campaign=$1", config.Campaign).Scan(&used); err != nil || used != 5 || provider.sends != 3 {
@@ -93,7 +115,7 @@ func TestProviderOwnsRecipientPolicy(t *testing.T) {
 	config := Config{IndexKey: make([]byte, 32), Campaign: uuid.New(), Limit: 20}
 	in := smsIntent("+8610000000000")
 	provider := &sendDecisionProvider{}
-	service := Service{DB: db, Config: config, Provider: provider, OpenRegistration: true}
+	service := Service{DB: db, Config: config, Provider: provider}
 	// Several independent tabs and deliberate resend intents for the same phone.
 	// This provider records local calls only. It decides when to reject a send.
 	var last wire.SmsChallenge
@@ -150,7 +172,7 @@ func (p *concurrentProvider) Send(_ string, outID string) error {
 
 func TestIndependentIntentsReachProviderConcurrently(t *testing.T) {
 	p := &concurrentProvider{arrived: make(chan string, 2), release: make(chan struct{})}
-	s := Service{DB: personaltest.Pool(t), Config: Config{IndexKey: make([]byte, 32), Campaign: uuid.New(), Limit: 2}, Provider: p, OpenRegistration: true}
+	s := Service{DB: personaltest.Pool(t), Config: Config{IndexKey: make([]byte, 32), Campaign: uuid.New(), Limit: 2}, Provider: p}
 	done := make(chan error, 2)
 	for range 2 {
 		go func() {

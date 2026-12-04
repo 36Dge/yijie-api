@@ -34,7 +34,7 @@ func TestRehearsalDispatchAuthorization(t *testing.T) {
 		return b
 	}
 	provider := &localProvider{}
-	s := Service{DB: db, Provider: provider, Config: cfg, OpenRegistration: true, RehearsalBudget: budget(false)}
+	s := Service{DB: db, Provider: provider, Config: cfg, RehearsalBudget: budget(false)}
 	first, second := smsIntent("+8610000000000"), smsIntent("+8610000000001")
 	if _, err := s.Send(ctx, first); !errors.Is(err, ErrBudget) || provider.sends != 0 {
 		t.Fatal("zero budget permitted dispatch")

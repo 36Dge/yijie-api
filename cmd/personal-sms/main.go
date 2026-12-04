@@ -68,7 +68,7 @@ func run() error {
 				return e
 			}
 		}
-		if e = sms.Configure(action == "configure-open"); e != nil {
+		if e = sms.Configure(); e != nil {
 			return e
 		}
 		return sms.CheckProtectedIdentity(ctx, db)
@@ -128,15 +128,11 @@ func run() error {
 		if e = c.CheckIdentity(ctx, db); e != nil {
 			return e
 		}
-		open := action == "serve-open" || action == "serve-ledger-rehearsal"
-		if !open && len(c.Allowed) != 2 {
-			return errors.New("restricted SMS recipients unavailable")
-		}
 		provider, e := sms.NewAliyun(c)
 		if e != nil {
 			return e
 		}
-		s := sms.Service{DB: db, Config: c, Provider: provider, OpenRegistration: open}
+		s := sms.Service{DB: db, Config: c, Provider: provider}
 		if action == "serve-ledger-rehearsal" {
 			run, err := uuid.Parse(os.Args[2])
 			if err != nil {

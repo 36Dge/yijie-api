@@ -5,7 +5,6 @@ package personalsms
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	wire "github.com/36Dge/yijie-api/internal/contracts/personalsms"
 	"github.com/36Dge/yijie-api/internal/platform/personaltest"
@@ -40,7 +39,6 @@ func TestChallengeLifecycle(t *testing.T) {
 	// This provider records local calls only. No external endpoint or credential is used.
 	c := Config{IndexKey: key, Campaign: uuid.New(), Limit: 1}
 	phone := "+8610000000000"
-	c.Allowed = []string{hex.EncodeToString(c.key(phone))}
 	p := &localProvider{}
 	s := Service{DB: personaltest.Pool(t), Config: c, Provider: p}
 	in := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), AttemptExpiresAt: time.Now().Add(3 * time.Minute), Phone: phone}
@@ -88,7 +86,6 @@ func TestSendBusinessDecisionAndReplay(t *testing.T) {
 			}
 			config := Config{IndexKey: key, Campaign: uuid.New(), Limit: 1}
 			const phone = "+8610000000000" // isolated, never sent over the network
-			config.Allowed = []string{hex.EncodeToString(config.key(phone))}
 			provider := &sendDecisionProvider{decision: &providerFailure{reason: tc.reason}}
 			s := Service{DB: db, Config: config, Provider: provider}
 			in := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), AttemptExpiresAt: time.Now().Add(time.Minute), Phone: phone}
@@ -126,9 +123,6 @@ func TestPersonalSmsCorrectionAndResend(t *testing.T) {
 	}
 	const first, second = "+8610000000000", "+8610000000001"
 	config := Config{IndexKey: key, Campaign: uuid.New(), Limit: 4}
-	for _, number := range []string{first, second} {
-		config.Allowed = append(config.Allowed, hex.EncodeToString(config.key(number)))
-	}
 	provider := &sendDecisionProvider{}
 	service := Service{DB: personaltest.Pool(t), Config: config, Provider: provider}
 	request := wire.SmsIntent{AttemptId: uuid.New(), SendIntentId: uuid.New(), Phone: first, AttemptExpiresAt: time.Now().Add(3 * time.Minute)}
