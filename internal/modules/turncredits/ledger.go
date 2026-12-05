@@ -184,14 +184,16 @@ func (l *Ledger) Apply(ctx context.Context, e wire.CreditEvent) error {
 			}
 		case wire.Waive:
 			switch reason(e) {
+			case modelStreamDisconnected:
+				err = l.observeModelDisconnect(ctx, tx, id, e.Operation)
 			case "web_lost_response", "legacy_evidence_lost", "conflicting_evidence":
+				if reason(e) == "web_lost_response" && !strings.HasPrefix(e.Operation, "web:") {
+					return errConflict
+				}
+				err = l.waive(ctx, tx, id, e.Operation, reason(e))
 			default:
 				return errConflict
 			}
-			if reason(e) == "web_lost_response" && !strings.HasPrefix(e.Operation, "web:") {
-				return errConflict
-			}
-			err = l.waive(ctx, tx, id, e.Operation, reason(e))
 		case wire.Arm:
 			err = l.armMedia(ctx, tx, id, e)
 		case wire.Estimate:
@@ -204,6 +206,12 @@ func (l *Ledger) Apply(ctx context.Context, e wire.CreditEvent) error {
 		}
 		if err != nil {
 			return err
+		}
+		if e.Kind == wire.Start || e.Kind == wire.Close || e.Kind == wire.ChildStart || e.Kind == wire.ChildClose ||
+			e.Kind == wire.Waive && reason(e) == modelStreamDisconnected {
+			if _, err = l.closeDisconnectedModels(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		if e.Kind == wire.Close || e.Kind == wire.ChildClose || e.Kind == wire.Open && reason(e) == "commandExecution" {
 			if err = l.closeOpaqueCommands(ctx, tx, id); err != nil {

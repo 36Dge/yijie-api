@@ -11,6 +11,86 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func testModelStreamDisconnects(t *testing.T, pool *pgxpool.Pool) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		order  []string
+		want   int64
+		waived bool
+	}{
+		{"disconnect then close", []string{"disconnect", "close", "late", "disconnect"}, 20, true},
+		{"close then disconnect", []string{"close", "disconnect", "disconnect", "late"}, 20, true},
+		{"history recovers a closed turn", []string{"disconnect", "historical close", "late"}, 20, true},
+		// The tariff rounds the combined 2,000 tokens once.
+		{"usage arrives before close", []string{"disconnect", "late", "close", "disconnect"}, 39, false},
+		{"usage already confirmed", []string{"late", "close", "disconnect"}, 39, false},
+		{"unrelated missing receipt remains pending", []string{"open other", "disconnect", "close", "late", "confirm other"}, 39, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope, turn := uuid.New(), uuid.NewString()
+			ledger, err := New(ctx, pool, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := func(k string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(k))) }
+			kept, candidate := sum("completed"), sum("interrupted")
+			model, reason := "model.kimi", modelStreamDisconnected
+			apply := func(kind wire.CreditEventKind, op, receipt string, basis *string, lines ...wire.CreditLine) {
+				t.Helper()
+				if err := ledger.Apply(ctx, wire.CreditEvent{Kind: kind, Turn: turn, Operation: op, Receipt: receipt, Version: TariffVersion, Basis: basis, Lines: lines}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			line := wire.CreditLine{Meter: "kimi.k31.input", Quantity: 1000}
+			apply(wire.Start, "", "", nil)
+			apply(wire.Open, kept, "", &model)
+			apply(wire.Open, candidate, "", &model)
+			apply(wire.Confirm, kept, sum("receipt-1"), nil, line)
+			closed, resolved, otherPending := false, false, false
+			for _, step := range tc.order {
+				switch step {
+				case "disconnect":
+					apply(wire.Waive, candidate, "", &reason)
+					resolved = true
+				case "close":
+					apply(wire.Close, "", "", nil)
+					closed = true
+				case "historical close":
+					start, end := int64(1000), int64(2000)
+					if err := ledger.Apply(ctx, wire.CreditEvent{Kind: wire.HistoricalRoot, Turn: turn, Version: TariffVersion, AtMs: &start, UntilMs: &end}); err != nil {
+						t.Fatal(err)
+					}
+					closed = true
+				case "late":
+					apply(wire.Confirm, candidate, sum("receipt-2"), nil, line)
+					resolved = true
+				case "open other":
+					apply(wire.Open, sum("other"), "", &model)
+					otherPending = true
+				case "confirm other":
+					apply(wire.Confirm, sum("other"), sum("receipt-3"), nil, line)
+					otherPending = false
+				}
+				if !closed || !resolved || otherPending {
+					view, err := ledger.View(ctx, turn)
+					if err != nil || view.State != wire.Pending || view.BalanceHundredths != initialGrant {
+						t.Fatal(view, err)
+					}
+				}
+			}
+			view, err := ledger.View(ctx, turn)
+			if err != nil || view.State != wire.Settled || view.PointsHundredths == nil || *view.PointsHundredths != tc.want || view.BalanceHundredths != initialGrant-tc.want || view.Revision != 2 {
+				t.Fatal(view, err)
+			}
+			var waived bool
+			if err := pool.QueryRow(ctx, "SELECT waived FROM demo_credit_operations WHERE scope=$1 AND turn_id=$2 AND id=$3", scope, turn, candidate).Scan(&waived); err != nil || waived != tc.waived {
+				t.Fatal(waived, err)
+			}
+		})
+	}
+}
+
 func testPolicySettlement(t *testing.T, pool *pgxpool.Pool) {
 	ctx := context.Background()
 	scope := uuid.New()

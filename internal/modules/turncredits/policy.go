@@ -13,6 +13,51 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const modelStreamDisconnected = "model_stream_disconnected"
+
+// A disconnect is evidence about one physical request. It may arrive before
+// or after the turn closes. A supplier receipt already held is never reversed.
+func (l *Ledger) observeModelDisconnect(ctx context.Context, tx pgx.Tx, turn uuid.UUID, op string) error {
+	var basis string
+	var receipt *string
+	if err := tx.QueryRow(ctx, `SELECT basis,receipt FROM demo_credit_operations
+		WHERE scope=$1 AND turn_id=$2 AND id=$3`, l.scope, turn, op).Scan(&basis, &receipt); err != nil {
+		return err
+	}
+	if receipt != nil {
+		return nil
+	}
+	if basis == modelStreamDisconnected {
+		return nil
+	}
+	if provider, ok := strings.CutPrefix(basis, "model."); !ok || provider == "" {
+		return errConflict
+	}
+	_, err := tx.Exec(ctx, `UPDATE demo_credit_operations SET basis=$4
+		WHERE scope=$1 AND turn_id=$2 AND id=$3 AND receipt IS NULL`, l.scope, turn, op, modelStreamDisconnected)
+	return err
+}
+
+func (l *Ledger) closeDisconnectedModels(ctx context.Context, tx pgx.Tx, turn uuid.UUID) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT o.id FROM demo_credit_operations o
+		JOIN demo_credit_turns t ON t.scope=o.scope AND t.id=o.turn_id
+		WHERE o.scope=$1 AND o.turn_id=$2 AND t.started AND t.closed
+		  AND o.basis=$3 AND o.receipt IS NULL ORDER BY o.id`, l.scope, turn, modelStreamDisconnected)
+	if err != nil {
+		return false, err
+	}
+	ops, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return false, err
+	}
+	for _, op := range ops {
+		if err := l.waive(ctx, tx, turn, op, modelStreamDisconnected); err != nil {
+			return false, err
+		}
+	}
+	return len(ops) > 0, nil
+}
+
 // A native start is sufficient for the opaque-item tariff when its turn
 // closes without item/completed. A later local/declined fact can release it.
 func (l *Ledger) closeOpaqueCommands(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
@@ -191,7 +236,11 @@ func (l *Ledger) historicalInterval(ctx context.Context, tx pgx.Tx, id uuid.UUID
 	if err != nil {
 		return err
 	}
-	if child {
+	waived, err := l.closeDisconnectedModels(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if child || waived {
 		return l.settle(ctx, tx, id)
 	}
 	return nil

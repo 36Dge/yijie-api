@@ -68,6 +68,7 @@ func TestLocalDemoSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("exception policy postings and allocations", func(t *testing.T) { testPolicySettlement(t, pool) })
+	t.Run("confirmed model stream disconnects", func(t *testing.T) { testModelStreamDisconnects(t, pool) })
 	scope := uuid.New()
 	l, err := New(ctx, pool, scope)
 	if err != nil {
