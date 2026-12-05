@@ -147,12 +147,10 @@ func run() (returnErr error) {
 		}()
 	}
 	mux := accountRoutes(pool, access)
-	if mode == "serve" && os.Getenv("YIJIE_PERSONAL_WORKFLOWS") == "true" {
-		closeEngine, err := mountPersonalWorkflows(mux, pool, access, env.Home)
-		if err != nil {
-			return err
+	if directory := os.Getenv("YIJIE_PERSONAL_WORKFLOW_EDITOR_DIR"); mode == "serve" && directory != "" {
+		if err := mountWorkflowShowcase(mux, directory, os.Getenv("YIJIE_PERSONAL_WORKFLOW_EDITOR_SHA256")); err != nil {
+			fmt.Fprintln(os.Stderr, "personal-local: static workflow editor unavailable")
 		}
-		defer closeEngine()
 	}
 	if value := os.Getenv("YIJIE_ACCOUNT_PREVIEW_RUN"); mode == "serve" && value != "" {
 		run, err := uuid.Parse(value)

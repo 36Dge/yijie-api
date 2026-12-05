@@ -38,3 +38,7 @@ and existing generated workflow requests/responses. Parent owns the E deadline f
 EditorOpenedView; explicit reconnect changes bridge/generation/port without reloading the
 iframe. Dirty canvas and its original base revision stay in the editor until successful save
 or explicit user resolution; a changed server revision cannot silently replace that base.
+
+## Personal account showcase
+
+The account service mounts the verified bundle at `/editor/` when `YIJIE_PERSONAL_WORKFLOW_EDITOR_DIR` and `YIJIE_PERSONAL_WORKFLOW_EDITOR_SHA256` select the release artifact. It registers only the static GET/HEAD handler. The Desktop client opens the `#showcase` entry and edits in memory. This deployment requires neither the workflow engine nor its MySQL, Redis or object storage. Existing workflow lab commands are separate.
